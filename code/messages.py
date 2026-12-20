@@ -11,9 +11,12 @@
 自己试：python code/messages.py → 打印最近的消息（只读）
 """
 
+import os
 import sqlite3
+import threading
 import time
 from contextlib import closing
+from pathlib import Path
 
 from paths import DB_DIR
 
@@ -34,17 +37,71 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_at ON messages (at);
 """
+_ready_lock = threading.Lock()
 _ready = set()
+_unread_lock = threading.Lock()
+_unread_cache = {}
+_UNREAD_TTL = 30.0
+
+
+def _db_stamp(path):
+    """生成消息库及 WAL 文件的状态指纹，用于安全缓存未读数并在跨进程写入后立即失效。"""
+    p = Path(path)
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    wal = p.with_name(p.name + "-wal")
+    try:
+        wst = wal.stat()
+        wal_key = (wst.st_mtime_ns, wst.st_size)
+    except OSError:
+        wal_key = None
+    return (os.path.normcase(str(p.resolve())), st.st_ino, st.st_mtime_ns, st.st_size, wal_key)
+
+
+def _invalidate_unread(path=None):
+    with _unread_lock:
+        if path is None:
+            _unread_cache.clear()
+            return
+        norm = os.path.normcase(str(Path(path).resolve()))
+        _unread_cache.pop(norm, None)
 
 
 def _connect(path=None):
-    path = path or PATH
+    path = Path(path or PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=5)
     conn.row_factory = sqlite3.Row
-    if str(path) not in _ready:
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    try:
+        st = path.stat()
+        key = (os.path.normcase(str(path.resolve())), st.st_ino, st.st_ctime_ns)
+    except OSError:
+        key = (os.path.normcase(str(path)), None, None)
+    with _ready_lock:
+        ready = key in _ready
+    if not ready:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+        except sqlite3.OperationalError:
+            pass
         conn.executescript(SCHEMA)
-        _ready.add(str(path))
+        try:
+            st = path.stat()
+            key = (os.path.normcase(str(path.resolve())), st.st_ino, st.st_ctime_ns)
+        except OSError:
+            pass
+        with _ready_lock:
+            _ready.add(key)
+    else:
+        try:
+            conn.execute("PRAGMA synchronous = NORMAL")
+        except sqlite3.OperationalError:
+            pass
     return conn
 
 
@@ -53,12 +110,14 @@ def add(kind, title, body="", link=None, key=None, at=None, path=None):
     if kind not in KINDS:
         raise ValueError(f"没有这种消息：{kind}")
     at = time.time() if at is None else at
+    target = path or PATH
     try:
-        with closing(_connect(path)) as conn, conn:
+        with closing(_connect(target)) as conn, conn:
             cur = conn.execute("INSERT OR IGNORE INTO messages (key, at, kind, title, body, link) VALUES (?, ?, ?, ?, ?, ?)",
                                (key, at, kind, str(title)[:80], str(body)[:500], link))
             conn.execute("DELETE FROM messages WHERE at < ?", (time.time() - KEEP_DAYS * 86400,))
             conn.execute("DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY at DESC, id DESC LIMIT ?)", (MAX_ROWS,))
+            _invalidate_unread(target)
             return cur.rowcount == 1
     except sqlite3.Error:
         return False  # 数据文件夹写不进去：消息中心少一条，通知照样弹
@@ -79,36 +138,56 @@ def recent(limit=200, kind=None, path=None):
 
 def unread(path=None):
     """没读的有几条（侧边栏的铃铛上显示）。还没有消息文件时不建，直接 0。"""
-    path = path or PATH
+    path = Path(path or PATH)
     if not path.is_file():
+        _invalidate_unread(path)
         return 0
+    stamp = _db_stamp(path)
+    now = time.monotonic()
+    if stamp is not None:
+        norm = stamp[0]
+        with _unread_lock:
+            cached = _unread_cache.get(norm)
+            if cached is not None and cached[0] == stamp and now - cached[1] < _UNREAD_TTL:
+                return cached[2]
     try:
         with closing(_connect(path)) as conn:
-            return conn.execute("SELECT COUNT(*) FROM messages WHERE read = 0 AND at >= ?",
-                                (time.time() - KEEP_DAYS * 86400,)).fetchone()[0]
+            count = conn.execute("SELECT COUNT(*) FROM messages WHERE read = 0 AND at >= ?",
+                                 (time.time() - KEEP_DAYS * 86400,)).fetchone()[0]
     except sqlite3.Error:
         return 0
+    if stamp is not None:
+        post_stamp = _db_stamp(path) or stamp
+        with _unread_lock:
+            if len(_unread_cache) >= 16:
+                _unread_cache.clear()
+            _unread_cache[post_stamp[0]] = (post_stamp, now, count)
+    return count
 
 
 def mark_read(ids=None, path=None):
     """标成读过：ids 是编号列表；None 是全部。"""
+    target = path or PATH
     try:
-        with closing(_connect(path)) as conn, conn:
+        with closing(_connect(target)) as conn, conn:
             if ids is None:
                 conn.execute("UPDATE messages SET read = 1 WHERE read = 0")
             else:
                 ids = [int(i) for i in ids][:500]
                 if ids:
                     conn.execute(f"UPDATE messages SET read = 1 WHERE id IN ({','.join('?' * len(ids))})", ids)
+        _invalidate_unread(target)
     except sqlite3.Error:
         pass
 
 
 def clear(path=None):
     """清空（消息页的"清空"）。"""
+    target = path or PATH
     try:
-        with closing(_connect(path)) as conn, conn:
+        with closing(_connect(target)) as conn, conn:
             conn.execute("DELETE FROM messages")
+        _invalidate_unread(target)
     except sqlite3.Error:
         pass
 

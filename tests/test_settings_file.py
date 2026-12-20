@@ -130,6 +130,18 @@ def checks():
         third = app_settings.load()
         out[f"进程内缓存：连续读只读盘 1 次、深拷贝防污染、写入立即失效（读盘={len(read_calls)} 次）"] = (
             len(read_calls) == 1 and second["cached"] == {"nested": [1]} and third["cached"] == {"nested": [2]})
+
+        # 标量读取不深拷贝整份配置，容器读取仍隔离缓存；跨进程锁文件放在系统临时目录，不污染数据目录
+        app_settings.set_value("scalar", "ok")
+        app_settings.get("scalar")  # 先预热进程内缓存
+        with mock.patch.object(app_settings.copy, "deepcopy", wraps=app_settings.copy.deepcopy) as spy_dc:
+            sv = app_settings.get("scalar")
+            dv = app_settings.get("cached")
+        dv["nested"].append(888)
+        out["get() 标量免深拷贝、容器深拷贝隔离且跨进程锁不污染设置目录"] = (
+            sv == "ok" and spy_dc.call_count == 1
+            and app_settings.get("cached") == {"nested": [2]}
+            and not list(tmp.glob("*.lock")))
     return out
 
 

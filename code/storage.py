@@ -314,16 +314,34 @@ def _upgrade(conn, db_path=None):
         raise
 
 
+def _configure_connection(conn, *, enable_wal=False):
+    """配置单连接运行参数：统一等待超时与内存临时表，磁盘库首次就绪时开启 WAL 提升并发读写。"""
+    conn.execute("PRAGMA busy_timeout = 10000")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    if enable_wal:
+        try:
+            mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()
+            if mode and str(mode[0]).lower() == "wal":
+                conn.execute("PRAGMA synchronous = NORMAL")
+        except sqlite3.OperationalError:
+            pass
+    else:
+        try:
+            conn.execute("PRAGMA synchronous = NORMAL")
+        except sqlite3.OperationalError:
+            pass
+
+
 def connect(db_path=DB_PATH):
     """打开数据库；第一次用时自动建表，旧版本的数据库自动升级。
-    设置 10 秒 busy_timeout，降低面板多线程与记录子进程并发读写时的锁冲突。"""
+    设置 10 秒 busy_timeout 并启用 WAL，降低面板多线程与记录子进程并发读写时的锁冲突。"""
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=10.0)
     conn.row_factory = sqlite3.Row  # 让查询结果可以按列名取值，比如 row["kills"]
     conn.create_function("name_key", 1, lambda name: name_key(name) if isinstance(name, str) else None, deterministic=True)
     pack_storage.register_pack_functions(conn)
-    conn.execute("PRAGMA busy_timeout = 10000")
+    _configure_connection(conn, enable_wal=False)
     user_ver = _version(conn)
     schema_ver = conn.execute("PRAGMA schema_version").fetchone()[0]
     cache_key = _schema_cache_key(db_path, user_ver, schema_ver)
@@ -333,6 +351,7 @@ def connect(db_path=DB_PATH):
                 return conn
     if user_ver < SCHEMA_VERSION:
         _upgrade(conn, db_path=db_path)
+    _configure_connection(conn, enable_wal=True)
     # 开箱表在不在不看版本号：2026-11-07 的 0.5.5b 行进路线测试版把库标成了 10，却没有开箱表。
     # 半升级库补齐后顺手回填 account_id 免历史行全 NULL 查不到；首次就绪后缓存跳过重复 PRAGMA/DDL。
     missing_pack_tables = not (

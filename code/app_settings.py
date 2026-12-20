@@ -8,11 +8,15 @@
 """
 
 import copy
+import hashlib
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 from paths import DATA_DIR
 
@@ -21,6 +25,9 @@ _lock = threading.Lock()  # 托盘的后台线程和面板会同时写（如检�
 _cache_lock = threading.Lock()
 # (str(path), st_dev, st_ino, st_mtime_ns, st_size, dict)：含 st_ino 防 Windows 跨进程原子替换撞同刻度时间戳
 _cache = None
+_SCALARS = (type(None), bool, int, float, str)
+LOCK_WAIT = 0.02
+LOCK_TIMEOUT = 2.0
 REPLACE_TRIES = 5  # os.replace 失败（别的进程正开着这个文件）时试几次
 # 复核算过：3 次 × 30ms 只等 60ms，杀软/网盘占着文件 250ms 就写不进去，比原来的 write_text 还差；
 # 5 次、中间等 4 回 × 50ms = 最坏约 200 毫秒，够等到对方关掉，又不至于把界面卡住（只在写设置时发生）
@@ -28,7 +35,60 @@ REPLACE_WAIT = 0.05  # 每次之间等多久（秒）：别的进程读完就关
 log = logging.getLogger("evo")
 
 
-def load():
+def _lock_file_for(path):
+    """按目标 settings.json 规范路径把跨进程锁放到系统临时目录，不污染数据文件夹。"""
+    try:
+        norm = os.path.normcase(str(Path(path).resolve()))
+    except OSError:
+        norm = os.path.normcase(str(path))
+    digest = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"evo-settings-{digest}.lock"
+
+
+@contextmanager
+def _process_lock(path=None):
+    """跨进程串行化读-改-写，避免托盘/记录/窗口多进程并发写 settings.json 互相覆盖。"""
+    target = SETTINGS_PATH if path is None else path
+    if os.name != "nt":
+        yield
+        return
+    import msvcrt
+
+    lock_path = _lock_file_for(target)
+    handle = None
+    locked = False
+    try:
+        handle = open(lock_path, "a+b")
+        deadline = time.monotonic() + LOCK_TIMEOUT
+        while True:
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(LOCK_WAIT)
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        if handle is not None:
+            if locked:
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            try:
+                handle.close()
+            except OSError:
+                pass
+
+
+def _load_cached():
     global _cache
     path = SETTINGS_PATH
     try:
@@ -41,7 +101,7 @@ def load():
     with _cache_lock:
         hit = _cache[5] if _cache is not None and _cache[:5] == key else None
     if hit is not None:
-        return copy.deepcopy(hit)
+        return hit
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError:
@@ -65,11 +125,19 @@ def load():
     snapshot = copy.deepcopy(data)
     with _cache_lock:
         _cache = (*key, snapshot)
-    return data
+    return snapshot
+
+
+def load():
+    return copy.deepcopy(_load_cached())
 
 
 def get(key, default=None):
-    return load().get(key, default)
+    data = _load_cached()
+    if key not in data:
+        return default
+    val = data[key]
+    return val if isinstance(val, _SCALARS) else copy.deepcopy(val)
 
 
 def _write_temp(temp, text):
@@ -95,7 +163,7 @@ def _replace(temp):
 
 
 def set_value(key, value):
-    with _lock:
+    with _lock, _process_lock():
         data = load()
         data[key] = value
         _save(data)
@@ -103,7 +171,7 @@ def set_value(key, value):
 
 def update_value(key, update):
     """在同一次加锁读写里更新某个设置。"""
-    with _lock:
+    with _lock, _process_lock():
         data = load()
         value = update(data.get(key))
         if value != data.get(key):
@@ -114,7 +182,7 @@ def update_value(key, update):
 
 def remove(*keys):
     """删掉几项设置（不再用的功能留下的）。一项都没有时不写文件。"""
-    with _lock:
+    with _lock, _process_lock():
         data = load()
         if not any(k in data for k in keys):
             return

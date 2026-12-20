@@ -381,11 +381,12 @@ def main():
         and read_err_db.resolve() == write_fail_base.resolve()
     )
 
-    # 老玩家升级前写库时断电 evo.db 旁边留着没收尾的日志 只读打开会报错 第一次打开仍要用主库 之后正常认领
+    # 老玩家升级前写库时断电 evo.db 旁边留着没收尾的回滚日志 只读打开会报错 第一次打开仍要用主库 之后正常认领
     crash_base = db_a.parent / "crash_dir" / "evo.db"
     old_conn = storage.connect(crash_base)
     for day in range(1, 4):
         _add_match(old_conn, f"2026-12-0{day} 20:00:00", "老玩家")
+    old_conn.execute("PRAGMA journal_mode = DELETE")
     old_conn.close()
     crash = ("import os, sqlite3, sys\n"
              "c = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
