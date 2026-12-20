@@ -860,7 +860,7 @@ export async function deleteCampaign(env, id) {
 // ---------- 网站登录 ----------
 
 async function verifyTurnstile(env, token, ip) {
-  if (!env.TURNSTILE_SECRET) return true;
+  if (!env.TURNSTILE_SECRET) return env.ALLOW_NO_TURNSTILE === "1";
   if (typeof token !== "string" || !token || token.length > 2048) return false;
   const form = new FormData();
   form.append("secret", env.TURNSTILE_SECRET);

@@ -280,12 +280,12 @@ def template_globals():
         "activity_page": activity_page(),
         "update_offer": offer,
         "update_job": updater.state(offer),
-        "update_result": updater.take_result(),  # 刚一键更新过：顶部说一次"已更新到 x.y.z"或"没装上"
+        "update_result": updater.take_result() if request.method == "GET" else None,  # 仅 GET 页面消费一次性提示，避免非 GET/报错吞掉
         # 公告卡片（notice_center.py，2026-12-07 取代顶部的公告提示条）：base.html 里调一次；托盘新开窗口以后的第一页才可能弹
         "notice_center": notice_center_view,
         # 搬数据文件夹（data_move.py）：正在搬时顶部显示进度；刚搬好时顶部说一次搬到了哪里
         "move_job": data_move.state(),
-        "move_result": data_move.take_result(),
+        "move_result": data_move.take_result() if request.method == "GET" else None,
         "version": storage.APP_VERSION,
         # 多账号：认出了新的玩家名 → 弹窗问"是不是同一个人"；有 2 个以上账号时，右上角切换账号
         "name_question": name_question(),
@@ -348,9 +348,7 @@ def name_question():
     if not pending:
         return None
     new = pending[0]
-    if not known:  # 原来的账号的局都删光了：没有可合并的，直接当作一个账号（几种写法一起）
-        storage.answer_account(db(), new["id"])
-        g.pop("account_view", None)
+    if not known:  # 原来的账号的局都删光了：没有可合并的，不在 GET 渲染路径里隐式写库，直接不弹窗
         return None
     choices = [{
         "id": a["id"],

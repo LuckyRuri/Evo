@@ -1029,10 +1029,11 @@ def panel_checks(tmp):
         enabled = read()
         page = client.get("/settings").get_data(as_text=True)
         out[f"从 OBS 读取：没装 OBS（{nothing[:30]}…）、控制接口没打开（{disabled[:40]}…）、读到了（{enabled}）；"
-            f"存下端口和密码，密码不出现在页面上；OBS 没开着时说 Apex 启动时会帮你打开"] = (
+            f"存下端口和密码（密码经加密存盘不落明文到 settings.json、不出现在页面上）；OBS 没开着时说 Apex 启动时会帮你打开"] = (
             nothing.startswith("alert:没找到 OBS 的设置") and disabled.startswith("alert:读到了，但 OBS 的控制接口还没打开")
             and "开启 WebSocket 服务器" in disabled and enabled.startswith("status:读到了。OBS 现在没开着")
-            and app_settings.get("recording_obs") == {"port": 4466, "password": "Secret-PW"}
+            and obs_control.saved_conf(app_settings.load()) == {"port": 4466, "password": "Secret-PW"}
+            and (app_settings.get("recording_obs") or {}).get("password") != "Secret-PW"
             and "Secret-PW" not in page and "Apex 启动时 Evo 会帮你打开" in section(page))
         open_obs = FakeObs(password="")
         open_obs.start()

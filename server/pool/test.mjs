@@ -136,7 +136,7 @@ function check(ok, what) {
 const DB = new FakeD1();
 const FILES = new FakeR2();
 const ACCOUNT = new FakeAccount();
-const env = { DB, FILES, ACCOUNT, UPLOAD_LIMITER: new FakeLimiter(1000) };
+const env = { DB, FILES, ACCOUNT, UPLOAD_LIMITER: new FakeLimiter(1000), ALLOW_NO_TURNSTILE: "1" };
 
 const BASE = "https://pool.test";
 async function call(path, { method = "GET", headers = {}, body, environment = env } = {}) {
@@ -556,6 +556,9 @@ check(out.headers.get("Set-Cookie").includes("Max-Age=0") && (await call("/v1/me
 DB.run("UPDATE web_sessions SET expires_at = 0");
 check((await call("/v1/me", { headers: { Cookie: "pool_s=nonsense" } })).status === 401, "乱写的 Cookie：401");
 
+const noTs = { DB, FILES, ACCOUNT, UPLOAD_LIMITER: new FakeLimiter(1000) };
+check((await call("/v1/web/code", { method: "POST", environment: noTs, body: JSON.stringify({ email: "e@example.com" }) })).status === 403,
+  "未配 TURNSTILE_SECRET 且无显式放行开关：默认 fail-closed 拒绝发码");
 const ts = { ...env, TURNSTILE_SECRET: "secret" };
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {

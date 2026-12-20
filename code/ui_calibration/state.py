@@ -1,5 +1,6 @@
 """保存当前截图尺寸和首次校准引导的状态。"""
 
+import copy
 import json
 import os
 from contextlib import contextmanager
@@ -19,6 +20,32 @@ from .resolver import (PAGE_FINGERPRINTS, count_inapplicable_profiles, detect_ta
                        is_user_calibration, matches_profile_aspect, official_regions_fail)
 
 _LOCK = RLock()
+_STATUS_CACHE = None
+
+
+def _file_stamp(path):
+    try:
+        st = Path(path).stat()
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _status_stamp(store, state_path):
+    """汇总校准状态、健康文件与 profiles 目录的文件指纹，用于页面导航缓存跳过重复扫盘。"""
+    sp = _path(state_path)
+    root = Path(store.root)
+    health_stamp = _file_stamp(root / "health.json")
+    profiles_dir = root / "profiles"
+    files = []
+    if profiles_dir.is_dir():
+        try:
+            for entry in sorted(profiles_dir.iterdir(), key=lambda p: p.name):
+                if entry.suffix.lower() == ".json":
+                    files.append((entry.name, _file_stamp(entry)))
+        except OSError:
+            return None
+    return (os.path.normcase(str(sp)), _file_stamp(sp), os.path.normcase(str(root)), health_stamp, tuple(files))
 _PAGES = {"summary": "战绩总结页", "pack": "开箱页", "lobby": "大厅", "xp": "经验值页", "hud": "对局界面",
           "pack_reward": "组合包奖励页"}
 PACK_REQUIRED_FIELDS = ("pack_button",)
@@ -227,9 +254,16 @@ def _ratio_source(label, has_local, pending):
 
 
 def build_calibration_status(store=None, state_path=None, *, screen_size=None, aspect=None) -> dict:
-    """汇总可以启用的已验证区域，以及当前尺寸的引导状态。"""
-    state = load_state(state_path)
+    """汇总可以启用的已验证区域，以及当前尺寸的引导状态。默认参数调用按目录文件指纹缓存结果。"""
+    global _STATUS_CACHE
+    cacheable = store is None and state_path is None and screen_size is None and aspect is None
     store = ProfileStore() if store is None else store
+    stamp = _status_stamp(store, state_path) if cacheable else None
+    if stamp is not None:
+        with _LOCK:
+            if _STATUS_CACHE is not None and _STATUS_CACHE[0] == stamp:
+                return copy.deepcopy(_STATUS_CACHE[1])
+    state = load_state(state_path)
     disk_size = tuple(state["last_screen_size"] or ())
     disk_aspect = state["detected_aspect"]
     current = tuple(screen_size or disk_size)
@@ -343,18 +377,24 @@ def build_calibration_status(store=None, state_path=None, *, screen_size=None, a
                                              bool(local_pages),
                                              unadapted and any(page in official_failed and page not in local_core
                                                                for page in _PAGE_EVIDENCE))
-    return {**state, **ready, "current_screen_size": list(current) or None,
-            "ratio_source_label": source_label, "ratio_source_tone": source_tone,
-            "wizard_steps": wizard_steps, "wizard_completed": wizard_completed, "wizard_needed": wizard_needed,
-            "both_ready": not pending, "all_ready": all(ready.values()), "pending_types": pending,
-            "core_ready": core_ready, "pack_any_reward_ready": pack_any_reward_ready,
-            "pack_single_ready": pack_single_ready, "pack_reward_missing": pack_reward_missing,
-            "prompt_pack_after_match": prompt_pack_after_match,
-            "needs_ranked_calibration": needs_ranked_calibration, "pending_core_types": pending_core_types,
-            "full_ready": core_ready and pack_any_reward_ready,
-            **{f"{page}_sizes": [list(size) for size in sorted(sizes[page])]
-               for page in sizes},
-            "calibration_needed": needed,
-            "should_show_onboarding": needs_ranked_calibration or (
-                needed and bool(pending) and not state["onboarding_dismissed"]),
-            "resolution_changed": needed and state["resolution_changed"] and bool(pending)}
+    result = {**state, **ready, "current_screen_size": list(current) or None,
+              "ratio_source_label": source_label, "ratio_source_tone": source_tone,
+              "wizard_steps": wizard_steps, "wizard_completed": wizard_completed, "wizard_needed": wizard_needed,
+              "both_ready": not pending, "all_ready": all(ready.values()), "pending_types": pending,
+              "core_ready": core_ready, "pack_any_reward_ready": pack_any_reward_ready,
+              "pack_single_ready": pack_single_ready, "pack_reward_missing": pack_reward_missing,
+              "prompt_pack_after_match": prompt_pack_after_match,
+              "needs_ranked_calibration": needs_ranked_calibration, "pending_core_types": pending_core_types,
+              "full_ready": core_ready and pack_any_reward_ready,
+              **{f"{page}_sizes": [list(size) for size in sorted(sizes[page])]
+                 for page in sizes},
+              "calibration_needed": needed,
+              "should_show_onboarding": needs_ranked_calibration or (
+                  needed and bool(pending) and not state["onboarding_dismissed"]),
+              "resolution_changed": needed and state["resolution_changed"] and bool(pending)}
+    if cacheable:
+        post_stamp = _status_stamp(store, state_path)
+        if post_stamp is not None:
+            with _LOCK:
+                _STATUS_CACHE = (post_stamp, copy.deepcopy(result))
+    return result

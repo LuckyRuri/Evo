@@ -22,10 +22,12 @@ import urllib.parse
 import urllib.request
 
 import app_settings
-from paths import CONFIG_DIR
+import secret_store
+from paths import CONFIG_DIR, DB_DIR
 
 ENABLED_KEY = "esports_proxy_enabled"
 URL_KEY = "esports_proxy_url"
+SECRET_PATH = DB_DIR / "watch_proxy.bin"
 CONFIG = json.loads((CONFIG_DIR / "watch.json").read_text(encoding="utf-8"))
 PLATFORMS = CONFIG["platforms"]
 DEFAULT_TIMEOUT = CONFIG.get("timeout", 10)
@@ -112,10 +114,35 @@ def enabled():
     return app_settings.get(ENABLED_KEY) is True
 
 
+def _mask_password(text):
+    """把含密码的代理地址中的密码替换成 PASSWORD_MASK，避免明文密码落进 settings.json。"""
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        return text
+    if parts.password is None or not parts.scheme or not parts.hostname or parts.port is None:
+        return text
+    host_text = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    user = parts.username or ""
+    return f"{parts.scheme.lower()}://{user}:{PASSWORD_MASK}@{host_text}:{parts.port}"
+
+
 def raw_url():
-    """设置里保存的代理地址原样（仅供内部使用；界面回显请用 form_url()）。"""
+    """设置里保存的代理地址原样（仅供内部使用；界面回显请用 form_url()）。
+    若 settings.json 中为打码占位符，则从 Windows DPAPI 加密文件解出真实密码。"""
     value = app_settings.get(URL_KEY)
-    return value if isinstance(value, str) else ""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    text = value.strip()
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        return text
+    if parts.password == PASSWORD_MASK:
+        saved = secret_store.load(SECRET_PATH)
+        if isinstance(saved, dict) and isinstance(saved.get("url"), str) and saved["url"].strip():
+            return saved["url"].strip()
+    return text
 
 
 def form_url():
@@ -201,7 +228,20 @@ def save(enabled_flag=None, address=None):
         if err is not None:
             raise ProxyConfigError(err)
     if cleaned is not None:
-        app_settings.set_value(URL_KEY, cleaned)
+        if not cleaned:
+            secret_store.forget(SECRET_PATH)
+            app_settings.set_value(URL_KEY, "")
+        else:
+            parts = urllib.parse.urlsplit(cleaned)
+            if parts.password is not None:
+                try:
+                    secret_store.save(SECRET_PATH, {"url": cleaned})
+                    app_settings.set_value(URL_KEY, _mask_password(cleaned))
+                except OSError:
+                    app_settings.set_value(URL_KEY, cleaned)
+            else:
+                secret_store.forget(SECRET_PATH)
+                app_settings.set_value(URL_KEY, cleaned)
     if enabled_flag is not None:
         app_settings.set_value(ENABLED_KEY, bool(enabled_flag))
     return view()

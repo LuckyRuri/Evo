@@ -42,6 +42,8 @@ import urllib.request
 from datetime import datetime
 
 import app_settings
+import secret_store
+from paths import DB_DIR
 from storage import APP_VERSION
 from update_common import version_tuple
 
@@ -52,6 +54,8 @@ PARAMS = {"os": "windows", "arch": "amd64", "user_agent": "evo_desktop"}  # user
 # 设置页"了解 Mirror酱"：Mirror酱 上 Evo 的页面（source 让 Mirror酱 统计玩家从哪里点进去付费的）
 PAGE = "https://mirrorchyan.com/zh/projects?rid=Evo&source=evo_settings"
 CHANNEL_KEY, CDK_KEY, CHECK_KEY = "update_channel", "mirrorchyan_cdk", "mirrorchyan_cdk_check"
+CDK_MASK = "********"
+SECRET_PATH = DB_DIR / "mirrorchyan_cdk.bin"
 NOTICE_KEY = "mirrorchyan_notice_off"  # 设置页点"国内渠道"时弹出的说明，点过"不再提示"就是 True
 TIMEOUT = 15  # 秒，和检查 latest.json 一样
 MAX_BYTES = 256 * 1024  # 回答里有更新日志，一般几 KB
@@ -84,9 +88,30 @@ def channel():
 
 
 def cdk():
-    """玩家填的 CDK；没填返回 None。"""
+    """玩家填的 CDK；没填返回 None。优先从 DPAPI 加密文件读取，同时兼容旧版 settings.json 明文。"""
     value = app_settings.get(CDK_KEY)
-    return value.strip() if isinstance(value, str) and value.strip() else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text == CDK_MASK:
+        saved = secret_store.load(SECRET_PATH)
+        raw = saved.get("cdk") if isinstance(saved, dict) else None
+        return raw.strip() if isinstance(raw, str) and raw.strip() else None
+    return text
+
+
+def set_cdk(key):
+    """保存或清除 Mirror酱 CDK：非空值经 Windows DPAPI 加密落盘，settings.json 仅留占位标记。"""
+    cleaned = key.strip() if isinstance(key, str) and key.strip() else None
+    if cleaned is None:
+        secret_store.forget(SECRET_PATH)
+        app_settings.set_value(CDK_KEY, None)
+        return
+    try:
+        secret_store.save(SECRET_PATH, {"cdk": cleaned})
+        app_settings.set_value(CDK_KEY, CDK_MASK)
+    except OSError:
+        app_settings.set_value(CDK_KEY, cleaned)
 
 
 def clean_cdk(text):

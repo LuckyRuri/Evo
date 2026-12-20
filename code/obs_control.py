@@ -24,11 +24,16 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import app_settings
 import recorder
+import secret_store
+from paths import DB_DIR
 
 STRATEGY_KEY = "recording_strategy"  # 录制策略："evo"（默认，Evo 自己用 ffmpeg 录）/ "obs"
 STRATEGIES = ("evo", "obs")
 CONF_KEY = "recording_obs"  # {"port": 4455, "password": "…", "exe": "…"}：设置页"从 OBS 读取"存的（exe 只在知道时有）
+PASSWORD_MASK = "********"
+SECRET_PATH = DB_DIR / "obs_secret.bin"
 DEFAULT_PORT = 4455
 EXE_NAME = "obs64.exe"
 EXE_NAMES = (EXE_NAME, "obs32.exe")  # 32 位 OBS 的可执行文件名（2026-12-06：设置里记下的 exe 只认这两个）
@@ -47,8 +52,28 @@ def strategy(settings):
     return value if value in STRATEGIES else "evo"
 
 
+def save_conf(conf):
+    """保存 OBS 连接配置：非空密码经 DPAPI 加密存进 obs_secret.bin，settings.json 不落明文密码。"""
+    if not isinstance(conf, dict):
+        secret_store.forget(SECRET_PATH)
+        app_settings.set_value(CONF_KEY, None)
+        return
+    stored = dict(conf)
+    pwd = str(stored.get("password") or "")
+    if pwd and pwd != PASSWORD_MASK:
+        try:
+            secret_store.save(SECRET_PATH, {"password": pwd})
+            stored["password"] = PASSWORD_MASK
+        except OSError:
+            stored["password"] = pwd
+    elif not pwd:
+        secret_store.forget(SECRET_PATH)
+        stored["password"] = ""
+    app_settings.set_value(CONF_KEY, stored)
+
+
 def saved_conf(settings):
-    """设置里存的 OBS 端口和密码：{"port", "password"}，没读过返回 None。"""
+    """设置里存的 OBS 端口和密码：{"port", "password"}，没读过返回 None。支持 DPAPI 加密存储与旧版明文兼容。"""
     conf = (settings or {}).get(CONF_KEY)
     if not isinstance(conf, dict):
         return None
@@ -56,7 +81,13 @@ def saved_conf(settings):
         port = int(conf.get("port") or DEFAULT_PORT)
     except (TypeError, ValueError):
         port = DEFAULT_PORT
-    return {"port": port, "password": str(conf.get("password") or "")}
+    raw_pwd = str(conf.get("password") or "")
+    if raw_pwd == PASSWORD_MASK:
+        saved = secret_store.load(SECRET_PATH)
+        pwd = str(saved.get("password") or "") if isinstance(saved, dict) else ""
+    else:
+        pwd = raw_pwd
+    return {"port": port, "password": pwd}
 
 
 def _log():
