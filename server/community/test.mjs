@@ -6,65 +6,16 @@
 // 「非官方」网友启动项（格式、正式清单里有的、重复、先审后发、赞踩、踩多自动藏、转正、藏、拉黑、每人几条、删、迁移、注销）。
 
 import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { FakeCache, FakeD1 as BaseFakeD1, FakeLimiter } from "../shared/test_fakes.mjs";
 
-class FakeCache {
-  constructor() { this.store = new Map(); }
-  async match(req) { const r = this.store.get(req.url); return r ? new Response(r.body, { headers: r.headers }) : undefined; }
-  async put(req, res) { this.store.set(req.url, { body: await res.text(), headers: Object.fromEntries(res.headers) }); }
-  clear() { this.store.clear(); }
-}
 const cache = new FakeCache();
 globalThis.caches = { default: cache };
 
 const c = await import("./community.js");
 const { OPTIONS } = await import("./options.js");
 
-class FakeD1 {
-  constructor() {
-    this.db = new DatabaseSync(":memory:");
-    this.db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf-8"));
-  }
-  prepare(sql) {
-    const d1 = this;
-    const make = (args) => ({
-      bind: (...more) => make(more),
-      exec() {
-        const stmt = d1.db.prepare(sql);
-        if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) && !/RETURNING/i.test(sql)) {
-          const r = stmt.run(...args);
-          return { results: [], meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
-        }
-        return { results: stmt.all(...args).map((row) => ({ ...row })), meta: {} };
-      },
-      async all() { return this.exec(); },
-      async run() { return this.exec(); },
-      async first() { return this.exec().results[0] ?? null; },
-    });
-    return make([]);
-  }
-  async batch(list) {
-    this.db.exec("BEGIN");
-    try {
-      const out = list.map((s) => s.exec());
-      this.db.exec("COMMIT");
-      return out;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
-  }
-  one(sql, ...args) { return this.db.prepare(sql).get(...args); }
-  run(sql, ...args) { this.db.prepare(sql).run(...args); }
-}
-
-class FakeLimiter {
-  constructor(limit) { this.limit_ = limit; this.counts = new Map(); }
-  async limit({ key }) {
-    const n = (this.counts.get(key) ?? 0) + 1;
-    this.counts.set(key, n);
-    return { success: n <= this.limit_ };
-  }
+class FakeD1 extends BaseFakeD1 {
+  constructor() { super(readFileSync(new URL("./schema.sql", import.meta.url), "utf-8")); }
 }
 
 const hex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");

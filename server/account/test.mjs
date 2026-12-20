@@ -6,48 +6,14 @@
 // 换邮箱不泄露邮箱注册过没有，撞上 UNIQUE(email)，备份只能传登录的那台电脑、所有电脑加起来的上限。
 
 import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import worker, { NICK_WAIT_MS, beijingTime, squadMail, squadMailBody, FAILS_PER_DAY, GLOBAL_PER_DAY, GLOBAL_PER_HOUR, KEEP_DAYS, MAX_BACKUP_TOTAL, MAX_TRIES, SENDS_PER_HOUR, cleanEmail,
+import { FakeD1 as BaseFakeD1 } from "../shared/test_fakes.mjs";
+import worker, { NICK_WAIT_MS, FAILS_PER_DAY, GLOBAL_PER_DAY, GLOBAL_PER_HOUR, KEEP_DAYS, MAX_BACKUP_TOTAL, MAX_TRIES, SENDS_PER_HOUR, cleanEmail,
   cleanText, newCode, newToken, oneEditApart, sha256, tc3Sign } from "./worker.js";
 
 const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf-8");
 
-class FakeD1 {
-  constructor() {
-    this.db = new DatabaseSync(":memory:");
-    this.db.exec(schema);
-  }
-  prepare(sql) {
-    const db = this.db;
-    const make = (args) => ({
-      bind: (...more) => make(more),
-      exec() {
-        const stmt = db.prepare(sql);
-        if (/\bRETURNING\b/i.test(sql)) {
-          const results = stmt.all(...args).map((r) => ({ ...r }));
-          return { results, meta: { changes: results.length } };
-        }
-        if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) return { results: [], meta: { changes: Number(stmt.run(...args).changes) } };
-        return { results: stmt.all(...args).map((r) => ({ ...r })), meta: {} };
-      },
-      async all() { return this.exec(); },
-      async run() { return this.exec(); },
-      async first() { return this.exec().results[0] ?? null; },
-    });
-    return make([]);
-  }
-  async batch(list) {
-    this.db.exec("BEGIN");
-    try {
-      const out = list.map((s) => s.exec());
-      this.db.exec("COMMIT");
-      return out;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
-  }
-  rows(sql, ...args) { return this.db.prepare(sql).all(...args).map((r) => ({ ...r })); }
+class FakeD1 extends BaseFakeD1 {
+  constructor() { super(schema); }
 }
 
 class FakeR2 {
@@ -750,44 +716,13 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
         "两边都调了，传的都是账户编号");
 }
 
-// ---------- 组队邮件（组队服务器经 entry.js 的 SquadHooks 调 squadMail，2026-12-05） ----------
+// ---------- 注销同步清理改昵称记录 ----------
 {
   const env = newEnv();
-  const [, a] = await signIn(env, "squad@qq.com");
-  const sent0 = env.EMAIL.sent.length;
-  const start = Date.UTC(2026, 11, 6, 13, 0, 0);  // 北京时间 21:00
-  check(beijingTime(start) === "12月6日 21:00", "北京时间");
-  check(await squadMail(env, a.account.id, "soon", { mode: "排位", server: "港服", start, missing: 1 }) === true, "发一封组队邮件");
-  const m = env.EMAIL.sent.at(-1);
-  check(env.EMAIL.sent.length === sent0 + 1 && m.to === "squad@qq.com" && m.subject === "Evo 组队：15 分钟后开打"
-        && m.text.includes("12月6日 21:00 的排位车（港服）15 分钟后开打，还差 1 个人") && m.html.includes("还差 1 个人"),
-        "开打前 15 分钟：发到这个账户的邮箱，写清哪辆车、还差几个人");
-  const d = squadMailBody("departed", { mode: "匹配", server: "日服", start: null });
-  check(d.subject === "Evo 组队：发车了" && d.text.includes("现在就打的匹配车（日服）人齐了"), "发车：现在就打的车");
-  const multi = squadMailBody("departed", { mode: "匹配", server: ["港服", "新加坡服", "<b>火星服</b>"], start: null });
-  check(multi.text.includes("现在就打的匹配车（港服、新加坡服）人齐了") && !multi.html.includes("火星服"),
-        "一辆车选了几个服务器（2026-12-05）：都写上，认不得的名字不放进邮件");
-  const ap = squadMailBody("applied", { mode: "双人赛", server: "欧服", start, pending: 2 });
-  check(ap.text.includes("（现在有 2 个在等）") && ap.text.includes("30 分钟"), "有人申请：几个在等、30 分钟作废");
-  check(squadMailBody("spam", {}) === null && await squadMail(env, a.account.id, "spam", {}) === false, "认不得的种类：不发");
-  check(squadMailBody("soon", { mode: "<script>alert(1)</script>".repeat(3), server: "港服", start }).html.includes("<script>") === false,
-        "认不得的模式名（不是组队服务器传的）：换成\"组队\"，不把它放进邮件");
-  check(await squadMail(env, "f".repeat(32), "soon", { mode: "排位" }) === false, "账户不在了：不发");
-  check(await squadMail(env, "bad", "soon", { mode: "排位" }) === false, "账户编号格式不对：不发");
-  env.EMAIL.error = "E_DAILY_LIMIT_EXCEEDED";
-  check(await squadMail(env, a.account.id, "departed", { mode: "排位" }) === false, "发不出去：回 false（不走腾讯云）");
-}
-
-// ---------- 注销时也删组队大厅的（server/squad 的 AccountHooks.deleteAccount，2026-12-05） ----------
-{
-  const env = newEnv();
-  const calls = [];
-  env.SQUAD = { async deleteAccount(id) { calls.push(id); return { ok: true, cars: 2 }; } };
-  const [, a] = await signIn(env, "squaddel@qq.com");
+  const [, a] = await signIn(env, "nickdel@qq.com");
   await call(env, "POST", "/v1/me", { token: a.token, body: { nickname: "新名字" } });
-  const [s1, r1] = await call(env, "POST", "/v1/delete", { token: a.token });
-  check(s1 === 200 && r1.squad_cars === 2 && calls.join() === a.account.id, "注销：调了组队大厅，回删了几辆车");
-  check(env.DB.rows("SELECT * FROM nick_changes").length === 0, "注销：改昵称的记录也删了");
+  const [s1] = await call(env, "POST", "/v1/delete", { token: a.token });
+  check(s1 === 200 && env.DB.rows("SELECT * FROM nick_changes").length === 0, "注销：改昵称的记录也删了");
 }
 
 // ---------- 定时清理 ----------

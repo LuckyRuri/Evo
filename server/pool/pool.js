@@ -41,9 +41,11 @@
 //
 // 测试：node server/pool/test.mjs（不用 wrangler、不联网）
 
-import { clientIp } from "../relay/client_ip.js";
-import { readCappedText } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
-import { blocked, cleanText } from "../stats/feedback.js";
+import { fail, readJsonObject, reply } from "../shared/http.js";
+import { newAlnumToken as newToken, randomHex, sha256 } from "../shared/crypto.js";
+import { ACCOUNT_URL, accountMe, ipOf, nameBlock, parseBearer } from "../shared/auth.js";
+
+export { nameBlock, randomHex, reply, sha256 };
 
 export const MB = 1024 * 1024;
 export const TYPES = {
@@ -71,11 +73,9 @@ export const NEW_DAYS = 7;
 const DAY_MS = 24 * 3600 * 1000;
 const TOUCH_MS = 12 * 3600 * 1000;   // 网站登录最多 12 小时记一次"最后用过"
 const MAX_JSON = 4096;
-const ACCOUNT_URL = "https://account.internal";  // service binding 不看域名，随便写一个
 
 const ID = /^[0-9a-z]{17}$/;
 const SHA = /^[0-9a-f]{64}$/;
-const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const TAG = /^[a-z0-9_]{1,32}$/;
 const ASPECT = /^\d{1,3}:\d{1,3}$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
@@ -118,14 +118,6 @@ const CAPTURED_AHEAD = 86400 * 1000;       // 最晚比服务器快一天（玩�
 
 // ---------- 小工具 ----------
 
-export function reply(body, status = 200, headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers },
-  });
-}
-const fail = (error, status = 400, extra = {}) => reply({ ok: false, error, ...extra }, status);
-
 // 暂停 Evo 自动上传时要挡回的请求：Evo（带 Bearer 钥匙）来查重、上传，且 EVO_UPLOAD_PAUSED 是 "1"（见开头）
 export function evoUploadPaused(env, request, pathname, method) {
   if (String(env.EVO_UPLOAD_PAUSED ?? "").trim() !== "1") return false;
@@ -133,47 +125,12 @@ export function evoUploadPaused(env, request, pathname, method) {
   return (pathname === "/v1/items" && method === "POST") || (pathname === "/v1/items/check" && method === "GET");
 }
 
-export function randomHex(bytes) {
-  return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export async function sha256(text) {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 // 时间在前的编号：9 位 36 进制毫秒（到 5188 年都是 9 位）+ 8 位十六进制随机
 export function newId(now = Date.now()) {
   return now.toString(36).padStart(9, "0") + randomHex(4);
 }
 
-// 43 个字母数字的随机串（网站登录的 Cookie）
-function newToken() {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  let out = "";
-  while (out.length < 43) {
-    for (const b of crypto.getRandomValues(new Uint8Array(64))) {
-      if (b < 248 && out.length < 43) out += chars[b % 62];
-    }
-  }
-  return out;
-}
-
-async function readJson(request) {
-  // 带上限地流式读（server/relay/body.js）：以前是 `await request.text()` 再比长度，
-  // 一个 100 MB 的 body 会先被整个读进内存才被拒（2026-12-06）
-  const text = await readCappedText(request, MAX_JSON);
-  if (text === null) return null;
-  try {
-    const body = JSON.parse(text);
-    return body && typeof body === "object" && !Array.isArray(body) ? body : null;
-  } catch {
-    return null;
-  }
-}
-
-// 玩家的 IP：经香港备用线路来的认它带来的真实 IP（口令对上才认，server/relay/client_ip.js）
-const ipOf = (request, env) => clientIp(request, env, "");
+const readJson = (request) => readJsonObject(request, MAX_JSON);
 
 function cookieOf(request) {
   for (const part of (request.headers.get("Cookie") || "").split(";")) {
@@ -183,30 +140,7 @@ function cookieOf(request) {
   return null;
 }
 
-// 昵称能不能公开：空 = 能；email_prefix 就是邮箱 @ 前面那段（新账户没有游戏名时默认用它，QQ 邮箱就是 QQ 号）；
-// 别的是 feedback.js 词表的理由（words / link / contact）
-export function nameBlock(nickname, email) {
-  if (!nickname) return "empty";
-  const prefix = typeof email === "string" ? email.split("@")[0].toLowerCase() : "";
-  if (prefix && nickname.trim().toLowerCase() === prefix) return "email_prefix";
-  return blocked(nickname) || "";
-}
-
 // ---------- 认人 ----------
-
-// 问账户服务器这把钥匙是谁。把玩家的 IP 原样带过去（账户服务器按 IP 限速）
-async function accountMe(env, request, token) {
-  const res = await env.ACCOUNT.fetch(new Request(`${ACCOUNT_URL}/v1/me`, {
-    headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": ipOf(request, env) },
-  }));
-  if (res.status === 401) return { error: "signed_out", status: 401 };
-  if (!res.ok) return { error: "account_unavailable", status: 503 };
-  const body = await res.json().catch(() => null);
-  const a = body?.account;
-  if (!a || typeof a.id !== "string" || !ACCOUNT_ID.test(a.id)) return { error: "account_unavailable", status: 503 };
-  const nickname = cleanText(a.nickname, 32) || "";
-  return { id: a.id, nickname, name_block: nameBlock(nickname, a.email) };
-}
 
 // 贡献者那一行：没有就建，昵称变了就跟着改（不存邮箱）
 async function touchContributor(env, who, now = Date.now()) {
@@ -219,9 +153,9 @@ async function touchContributor(env, who, now = Date.now()) {
 
 // 这个请求是谁：Evo 带 Bearer 钥匙（source evo），网站带 Cookie（source web）。都没有回 null
 async function whoIs(env, request) {
-  const bearer = /^Bearer (\S{10,100})$/.exec(request.headers.get("Authorization") || "");
+  const bearer = parseBearer(request);
   if (bearer) {
-    const me = await accountMe(env, request, bearer[1]);
+    const me = await accountMe(env, request, bearer);
     if (me.error) return me;
     await touchContributor(env, me);
     return { ...me, source: "evo" };

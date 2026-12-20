@@ -8,59 +8,16 @@
 // 暂停 Evo 自动上传（2026-12-07：EVO_UPLOAD_PAUSED 是 "1" 时 Evo 查重、上传回 503 paused，网站上传照常）。
 
 import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { FakeCache, FakeD1 as BaseFakeD1, FakeLimiter } from "../shared/test_fakes.mjs";
 
-class FakeCache {
-  constructor() { this.store = new Map(); }
-  async match(req) { const r = this.store.get(req.url); return r ? new Response(r.body, { headers: r.headers }) : undefined; }
-  async put(req, res) { this.store.set(req.url, { body: await res.text(), headers: Object.fromEntries(res.headers) }); }
-  clear() { this.store.clear(); }
-}
 const cache = new FakeCache();
 globalThis.caches = { default: cache };
 
 const pool = await import("./pool.js");
 
-class FakeD1 {
-  constructor() {
-    this.db = new DatabaseSync(":memory:");
-    this.db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf-8"));
-  }
-  prepare(sql) {
-    const d1 = this;
-    const make = (args) => ({
-      bind: (...more) => make(more),
-      exec() {
-        // D1 每条语句最多绑定 100 个参数，SQLite 本身允许更多。
-        if (args.length > 100) throw new Error(`D1 参数超过上限：${args.length} > 100`);
-        const stmt = d1.db.prepare(sql);
-        if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) && !/RETURNING/i.test(sql)) {
-          const r = stmt.run(...args);
-          return { results: [], meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
-        }
-        return { results: stmt.all(...args).map((row) => ({ ...row })), meta: {} };
-      },
-      async all() { return this.exec(); },
-      async run() { return this.exec(); },
-      async first() { return this.exec().results[0] ?? null; },
-    });
-    return make([]);
-  }
-  async batch(list) {
-    this.db.exec("BEGIN");
-    try {
-      const out = list.map((s) => s.exec());
-      this.db.exec("COMMIT");
-      return out;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
-  }
-  one(sql, ...args) { return this.db.prepare(sql).get(...args); }
-  run(sql, ...args) { this.db.prepare(sql).run(...args); }
+class FakeD1 extends BaseFakeD1 {
+  constructor() { super(readFileSync(new URL("./schema.sql", import.meta.url), "utf-8"), { maxParams: 100 }); }
 }
-
 async function hex(bytes) {
   const h = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -80,15 +37,6 @@ class FakeR2 {
     return o ? { body: new Response(o.bytes).body, size: o.bytes.length } : null;
   }
   async delete(keys) { for (const k of [].concat(keys)) this.objects.delete(k); }
-}
-
-class FakeLimiter {
-  constructor(limit) { this.limit_ = limit; this.counts = new Map(); }
-  async limit({ key }) {
-    const n = (this.counts.get(key) ?? 0) + 1;
-    this.counts.set(key, n);
-    return { success: n <= this.limit_ };
-  }
 }
 
 // 假的账户服务器：钥匙 → 账户；记下收到的 IP、登录用的 device / label、作废了哪些钥匙

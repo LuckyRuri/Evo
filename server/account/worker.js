@@ -36,9 +36,13 @@
 //
 // 部署见 wrangler.toml 开头；测试：node server/account/test.mjs（不用 wrangler、不联网）
 
-import { rateKey } from "../relay/client_ip.js";
-import { readCappedBytes, readCappedText } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
+import { readCappedBytes } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
+import { fail, readJsonObject, reply } from "../shared/http.js";
+import { newBase64UrlToken as newToken, randomHex, sha256 } from "../shared/crypto.js";
+import { ipLimited as limited } from "../shared/rate_limit.js";
 import { MAX_SYNC_BODY, readMatches, writeMatches } from "./match_sync.js";
+
+export { newToken, sha256 };
 
 export const CODE_MINUTES = 10;
 export const MAX_TRIES = 5;
@@ -72,35 +76,11 @@ const COMMON_DOMAINS = new Set([
 ]);
 const REAL_DOMAINS = new Set(["mail.com", "email.com", "ymail.com"]);  // 和上面差一个字、但确实是别家的邮箱
 const DEVICE = /^[0-9a-f]{32}$/;
-const ACCOUNT = /^[0-9a-f]{32}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const CODE = /^\d{6}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const VERSION = /^[0-9A-Za-z.\-]{1,20}$/;
 const CONTROL = new RegExp("[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]", "g");
-
-function reply(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
-  });
-}
-const fail = (error, status = 400, extra = {}) => reply({ ok: false, error, ...extra }, status);
-
-export async function sha256(text) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function randomHex(bytes) {
-  return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-// 登录钥匙：32 个随机字节，写成 43 个字母数字（base64url）
-export function newToken() {
-  const raw = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...raw)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
 // 6 位验证码：随机字节里丢掉 4000000000 及以上的（每个数的机会一样大）
 export function newCode() {
@@ -141,27 +121,7 @@ export function cleanText(value, max) {
 }
 
 const codeHash = (email, purpose, code) => sha256(`${email}|${purpose}|${code}`);
-
-// 按玩家的 IP 限速：经香港备用线路来的认它带来的真实 IP（口令对上才认）；IPv4 整个地址、IPv6 按 /64 算
-// （一户人家的 IPv6 地址能随便换，按整个地址限速等于没限）。见 server/relay/client_ip.js 的 rateKey
-async function limited(limiter, request, env) {
-  if (!limiter) return false;  // 测试、本机运行时没有限速绑定
-  const { success } = await limiter.limit({ key: rateKey(request, env) });
-  return !success;
-}
-
-async function readJson(request) {
-  // 带上限地流式读（server/relay/body.js）：以前是 `await request.text()` 再比长度，
-  // 一个 100 MB 的 body 会先被整个读进内存才被拒（2026-12-06）
-  const raw = await readCappedText(request, MAX_JSON);
-  if (raw === null) return null;
-  try {
-    const body = JSON.parse(raw);
-    return body && typeof body === "object" && !Array.isArray(body) ? body : null;
-  } catch {
-    return null;
-  }
-}
+const readJson = (request) => readJsonObject(request, MAX_JSON);
 
 // 2026-12-06 返工（PR #68 维护者意见第 3 条）：这里原来自己抄了一份 readCapped，
 // 和 server/relay/body.js 是同一段逻辑，改成直接用那里的按字节版本（readCappedBytes），
@@ -196,62 +156,6 @@ function mailBody(code, purpose) {
     + `<p>${CODE_MINUTES} 分钟内有效。如果不是你本人在${who}，不用理会这封邮件。</p>`
     + `<p style="color:#5F6670;font-size:13px">— Evo · ${SLOGAN}（evotracker.cn）</p></div>`;
   return { subject: `Evo ${what}验证码：${code}`, text, html };
-}
-
-// ---------- 组队邮件（组队服务器经 entry.js 的 SquadHooks 调） ----------
-
-// 北京时间"12月6日 21:00"
-export function beijingTime(ms) {
-  const d = new Date(ms + 8 * 3600 * 1000);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日 ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-}
-
-// 和 server/squad/squad.js 的 MODES、SERVERS 的名字一样
-const SQUAD_MODES = ["排位", "匹配", "双人赛", "外卡", "娱乐"];
-const SQUAD_SERVERS = ["港服", "新加坡服", "日服", "欧服", "美东服", "美西服"];
-
-const SQUAD_TEXT = {
-  applied: (car, info) => ["有人申请上你的车",
-    `${car}有人申请上车${info.pending > 1 ? `（现在有 ${info.pending} 个在等）` : ""}。打开 Evo 的「组队」页同意或拒绝，30 分钟没处理会自动作废。`],
-  soon: (car, info) => ["15 分钟后开打",
-    `${car}15 分钟后开打${info.missing ? `，还差 ${info.missing} 个人，人不齐到点会自动取消` : "，人已经齐了"}。打开 Evo 的「组队」页看队友的 Oopz ID。`],
-  departed: (car) => ["发车了", `${car}人齐了，发车！打开 Evo 的「组队」页看队友的 Oopz ID，去 Oopz 碰头。`],
-};
-
-// 组队邮件的标题和正文（只有固定的几句话，info 里只有模式、服务器的名字和数字，没有玩家写的字）
-export function squadMailBody(kind, info) {
-  const make = SQUAD_TEXT[kind];
-  if (!make || !info || typeof info !== "object") return null;
-  const mode = SQUAD_MODES.includes(info.mode) ? info.mode : "组队";      // 只收认得的名字：邮件里不会出现别的字
-  // 一辆车可以选几个服务器（2026-12-05）：组队服务器传名字的列表；以前传一个名字的也认
-  const server = (Array.isArray(info.server) ? info.server : [info.server]).filter((s) => SQUAD_SERVERS.includes(s)).join("、");
-  const when = Number.isSafeInteger(info.start) ? `${beijingTime(info.start)} 的` : "现在就打的";
-  const car = `${when}${mode}车${server ? `（${server}）` : ""}`;
-  const [title, line] = make(car, { pending: Number(info.pending) || 0, missing: Number(info.missing) || 0 });
-  const text = `Evo · ${SLOGAN}\n\n${line}\n\n不想再收到这种邮件：建车、上车时不勾"也发到我的邮箱"。\n\n— Evo · ${SLOGAN}（evotracker.cn）`;
-  const html = `<div style="font-family:'Microsoft YaHei',sans-serif;font-size:15px;line-height:1.7;color:#17191E">`
-    + `<p style="margin:0 0 20px;font-size:18px;font-weight:700;letter-spacing:2px">EVO`
-    + `<span style="margin-left:10px;color:#0F47C4;letter-spacing:1px">${SLOGAN}</span></p>`
-    + `<p>${line}</p>`
-    + `<p style="color:#5F6670;font-size:13px">不想再收到这种邮件：建车、上车时不勾"也发到我的邮箱"。</p>`
-    + `<p style="color:#5F6670;font-size:13px">— Evo · ${SLOGAN}（evotracker.cn）</p></div>`;
-  return { subject: `Evo 组队：${title}`, text, html };
-}
-
-// 发一封组队邮件：发出去回 true；账户不在了、种类不认识、发不出去回 false（组队服务器那边不管结果）
-export async function squadMail(env, accountId, kind, info) {
-  if (typeof accountId !== "string" || !ACCOUNT.test(accountId) || !env.EMAIL) return false;
-  const body = squadMailBody(kind, info);
-  if (!body) return false;
-  const row = await env.DB.prepare("SELECT email FROM accounts WHERE id = ?").bind(accountId).first();
-  if (!row) return false;
-  try {
-    await env.EMAIL.send({ to: row.email, from: SENDER, ...body });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // ---------- 腾讯云邮件推送（第二条发信通道） ----------
@@ -745,13 +649,12 @@ async function changeEmail(env, request, me) {
 const ACCOUNT_HOOKS = [
   { binding: "POOL", count: (r) => ({ contributions: Number(r?.deleted) || 0 }) },
   { binding: "COMMUNITY", count: (r) => ({ presets: Number(r?.presets) || 0 }) },
-  { binding: "SQUAD", count: (r) => ({ squad_cars: Number(r?.cars) || 0 }) },  // 组队大厅（server/squad，2026-12-05）
 ];
 
 async function deleteAccount(env, me) {
   // 先删别的服务里的：哪一个删不掉就整个注销回错、账户原样不动，玩家重试（前面已经删掉的再删一次也没事），
   // 不会出现账户没了、素材和方案还挂在网上
-  const counts = { contributions: 0, presets: 0, squad_cars: 0 };
+  const counts = { contributions: 0, presets: 0 };
   for (const hook of ACCOUNT_HOOKS) {
     if (!env[hook.binding]) continue;
     try {

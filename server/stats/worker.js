@@ -45,8 +45,9 @@ import { MAPS_PATH, maps, refreshMaps } from "./maps.js";
 import { PREDATOR_PATH, predator, refreshPredator } from "./predator.js";
 import { SCRIMS_PATH, refreshScrims, scrims } from "./scrims.js";
 import { WEEKLY_PATH, refreshExtra, weekly } from "./scrims_extra.js";
-import { rateKey } from "../relay/client_ip.js";
 import { readCappedText } from "../relay/body.js";
+import { reply } from "../shared/http.js";
+import { ipLimited } from "../shared/rate_limit.js";
 import LEGEND_CONFIG from "../../config/legends.json" with { type: "json" };  // 全体玩家汇总的传奇名单（见 KNOWN_LEGENDS）
 
 const MAX_BODY = 256 * 1024;
@@ -98,13 +99,6 @@ const PROFILE_COLUMNS = ["gpu", "cpu", "ram_gb", "refresh", "laptop", "lang", "t
 const ACTIVITY_COLUMNS = ["pages", "live", "jump", "hours", "promo"];  // promo 2026-12-03 加的（线上的表当天加了这一列）
 
 class Bad extends Error {}
-
-function reply(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
-  });
-}
 
 // 可以为空的短文字（传奇、地图……）；太长、不是文字就当作格式不对
 // 玩家上报的字符串最后会被 tools/stats_report.py 打到维护者的终端里：一个 ESC 序列就能清屏、改标题，
@@ -1038,10 +1032,7 @@ export default {
     const handler = { "/v1/report": report, "/v1/delete": remove }[pathname];
     if (handler === undefined) return reply({ ok: false, error: "not found" }, 404);
     if (request.method !== "POST") return reply({ ok: false, error: "method not allowed" }, 405);
-    if (env.REPORT_LIMITER) {  // 测试、本机运行时没有限速绑定
-      const { success } = await env.REPORT_LIMITER.limit({ key: rateKey(request, env) });
-      if (!success) return reply({ ok: false, error: "too many" }, 429);
-    }
+    if (await ipLimited(env.REPORT_LIMITER, request, env)) return reply({ ok: false, error: "too many" }, 429);
     try {
       return await handler(await readJson(request), env);
     } catch (e) {

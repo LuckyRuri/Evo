@@ -44,10 +44,13 @@
 //
 // 测试：node server/community/test.mjs（不用 wrangler、不联网）
 
-import { clientIp } from "../relay/client_ip.js";
-import { readCappedText } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
 import { blocked, cleanText } from "../stats/feedback.js";
+import { fail, readJsonObject, reply } from "../shared/http.js";
+import { accountMe, nameBlock, parseBearer } from "../shared/auth.js";
+import { keyLimited } from "../shared/rate_limit.js";
 import { OPTIONS } from "./options.js";
+
+export { nameBlock, reply };
 
 export const NAME_MAX = 12;
 export const MAX_PER_ACCOUNT = 5;
@@ -64,44 +67,12 @@ const ARGS_CHARS = /^[+-][A-Za-z0-9_.=+\- ]*[A-Za-z0-9_]$/;
 const TIPS_URL = "/v1/tips";
 const MAX_JSON = 4096;
 const MAX_VOTES = 5000;             // "我的"里最多回几条自己投过的
-const ACCOUNT_URL = "https://account.internal";  // service binding 不看域名，随便写一个
-const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const VERSION = /^[0-9A-Za-z.\-]{1,20}$/;
 const STATES = ["none", "pending", "approved", "rejected"];
 
 const BY_ID = new Map(OPTIONS.map((o, i) => [o.id, { ...o, order: i }]));
 
-export function reply(body, status = 200, headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers },
-  });
-}
-const fail = (error, status = 400, extra = {}) => reply({ ok: false, error, ...extra }, status);
-
-async function readJson(request) {
-  // 带上限地流式读（server/relay/body.js）：以前是 `await request.text()` 再比长度，
-  // 一个 100 MB 的 body 会先被整个读进内存才被拒（2026-12-06）
-  const text = await readCappedText(request, MAX_JSON);
-  if (text === null) return null;
-  try {
-    const body = JSON.parse(text);
-    return body && typeof body === "object" && !Array.isArray(body) ? body : null;
-  } catch {
-    return null;
-  }
-}
-
-// 玩家的 IP：经香港备用线路来的认它带来的真实 IP（口令对上才认，server/relay/client_ip.js）
-const ipOf = (request, env) => clientIp(request, env, "");
-
-// 昵称能不能公开（同素材池）：空 = 能；email_prefix 就是邮箱 @ 前面那段（QQ 邮箱就是 QQ 号）；别的是词表的理由
-export function nameBlock(nickname, email) {
-  if (!nickname) return "empty";
-  const prefix = typeof email === "string" ? email.split("@")[0].toLowerCase() : "";
-  if (prefix && nickname.trim().toLowerCase() === prefix) return "email_prefix";
-  return blocked(nickname) || "";
-}
+const readJson = (request) => readJsonObject(request, MAX_JSON);
 
 // ---------- 方案：按白名单整理 ----------
 
@@ -169,24 +140,10 @@ const VISIBLE = `p.hidden = 0 AND (p.shown = 1 OR p.down - p.up < ${HIDE_MARGIN}
 
 // ---------- 认人 ----------
 
-// 问账户服务器这把钥匙是谁。把玩家的 IP 原样带过去（账户服务器按 IP 限速）
-async function accountMe(env, request, token) {
-  const res = await env.ACCOUNT.fetch(new Request(`${ACCOUNT_URL}/v1/me`, {
-    headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": ipOf(request, env) },
-  }));
-  if (res.status === 401) return { error: "signed_out", status: 401 };
-  if (!res.ok) return { error: "account_unavailable", status: 503 };
-  const body = await res.json().catch(() => null);
-  const a = body?.account;
-  if (!a || typeof a.id !== "string" || !ACCOUNT_ID.test(a.id)) return { error: "account_unavailable", status: 503 };
-  const nickname = cleanText(a.nickname, 32) || "";
-  return { id: a.id, nickname, name_block: nameBlock(nickname, a.email) };
-}
-
 async function whoIs(env, request) {
-  const bearer = /^Bearer (\S{10,100})$/.exec(request.headers.get("Authorization") || "");
-  if (!bearer) return { error: "signed_out", status: 401 };
-  return accountMe(env, request, bearer[1]);
+  const token = parseBearer(request);
+  if (!token) return { error: "signed_out", status: 401 };
+  return accountMe(env, request, token);
 }
 
 // 作者那一行：没有就建，昵称变了跟着改；回 {banned, name_hidden}
@@ -198,11 +155,7 @@ async function touchAuthor(env, who, now = Date.now()) {
   return env.DB.prepare("SELECT banned, name_hidden FROM authors WHERE account_id = ?").bind(who.id).first();
 }
 
-async function limited(env, who) {
-  if (!env.WRITE_LIMITER) return false;
-  const { success } = await env.WRITE_LIMITER.limit({ key: who.id });
-  return !success;
-}
+const limited = (env, who) => keyLimited(env.WRITE_LIMITER, who.id);
 
 // ---------- 公开的列表 ----------
 
