@@ -359,11 +359,13 @@ def build_calibration_status(store=None, state_path=None, *, screen_size=None, a
                    "pack" not in official_failed or (wizard_pack_ready and wizard_reward_ready))
     current_step = next((index for index, done in enumerate(wizard_done) if not done), None)
     wizard_completed = current_step is None
+    auto_write_failed = False
     if state["guided_calibration_active"] and wizard_completed and same_target:
         auto_event = "校准已完成，向导已自动结束"
         try:
             updated = set_guided_calibration(False, state_path, event=auto_event)
         except OSError:
+            auto_write_failed = True
             state["guided_calibration_active"] = False
             state["last_event"] = auto_event
         else:
@@ -392,7 +394,7 @@ def build_calibration_status(store=None, state_path=None, *, screen_size=None, a
               "should_show_onboarding": needs_ranked_calibration or (
                   needed and bool(pending) and not state["onboarding_dismissed"]),
               "resolution_changed": needed and state["resolution_changed"] and bool(pending)}
-    if cacheable:
+    if cacheable and not auto_write_failed:
         post_stamp = _status_stamp(store, state_path)
         if post_stamp is not None:
             with _LOCK:

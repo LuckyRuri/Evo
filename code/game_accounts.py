@@ -64,9 +64,27 @@ def invalidate_cache():
         rec_mod._clear_video_owner_cache()
 
 
+def _wal_stamp(path_str):
+    """读取 WAL 文件状态指纹；不存在或为 0 字节（无未合并写入）时归一为 None。"""
+    wal = path_str + "-wal"
+    try:
+        wst = os.stat(wal)
+    except OSError:
+        return None
+    if wst.st_size == 0:
+        return None
+    try:
+        with open(wal, "rb") as f:
+            wal_head = f.read(32)
+    except OSError:
+        return False
+    return wst.st_ino, wst.st_mtime_ns, wst.st_size, wal_head
+
+
 def _file_stamp(path_str):
-    """读取 SQLite 头变更计数与 inode 供跨连接/跨进程缓存校验；WAL 存在时返回 None 强制回退连库。"""
-    if os.path.exists(path_str + "-wal") or os.path.exists(path_str + "-shm"):
+    """读取 SQLite 头变更计数、inode 与 WAL 状态供跨连接/跨进程缓存校验。"""
+    wal_before = _wal_stamp(path_str)
+    if wal_before is False:
         return None
     try:
         st = os.stat(path_str)
@@ -75,9 +93,10 @@ def _file_stamp(path_str):
         change_counter = header[24:28] if len(header) >= 28 else b""
     except OSError:
         return None
-    if os.path.exists(path_str + "-wal") or os.path.exists(path_str + "-shm"):
+    wal_after = _wal_stamp(path_str)
+    if wal_after is False or wal_after != wal_before:
         return None
-    return st.st_ino, change_counter, st.st_mtime_ns, st.st_size
+    return st.st_ino, change_counter, st.st_mtime_ns, st.st_size, wal_after
 
 
 def db_change_stamp(conn):
