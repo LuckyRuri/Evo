@@ -41,6 +41,7 @@
 //
 // 测试：node server/pool/test.mjs（不用 wrangler、不联网）
 
+import { cleanText } from "../stats/feedback.js";
 import { fail, readJsonObject, reply } from "../shared/http.js";
 import { newAlnumToken as newToken, randomHex, sha256 } from "../shared/crypto.js";
 import { ACCOUNT_ID, ACCOUNT_URL, accountMe, ipOf, nameBlock, parseBearer } from "../shared/auth.js";
