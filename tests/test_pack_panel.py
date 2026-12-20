@@ -422,9 +422,10 @@ def panel_checks(out, folder):
                                                 "开箱记录", 'id="pack-manual-dialog"', 'id="pack-shot-dialog"',
                                                 'href="/packs?pending=1"', 'href="/packs?page=2"')))
         toggle_links = re.findall(r'class="detail-toggle" href="([^"]+)"', html)
+        html_js = panel_scripts(html)
         out["详情链接保留普通导航，脚本原地更新表体和地址"] = (
             len(toggle_links) == 20 and all(url.startswith("/packs?open=") and "#" not in url for url in toggle_links)
-            and all(code in html for code in ('fetch(link.href, { credentials: "same-origin" })',
+            and all(code in html_js for code in ('fetch(link.href, { credentials: "same-origin" })',
                                              'querySelector(".packs-table tbody")',
                                              "table.tBodies[0].replaceWith(tbody)",
                                              'history.replaceState(null, "", link.href)')))

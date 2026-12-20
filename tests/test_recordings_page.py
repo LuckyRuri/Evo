@@ -1392,6 +1392,7 @@ def mic_test_checks(client, token):
         nobody = client.post("/settings/recording/mic-test").status_code
         out["没有口令不让开始测试"] = nobody != 200
         box = section(client.get("/settings").get_data(as_text=True))
+        box_js = panel_scripts(box)
         mic_form = (re.findall(r'<form[^>]*id="rec-mic-form".*?</form>', box, re.S) or [""])[0]
         css = panel_css()
         out["麦克风电平条默认隐藏且仅在录音或回放时显示"] = (
@@ -1399,7 +1400,7 @@ def mic_test_checks(client, token):
             and 'id="rec-mic-volume"' in mic_form and 'id="rec-mic-volume-value"' in mic_form
             and 'id="rec-mic-test"' in mic_form and 'id="rec-mic-replay"' in mic_form
             and re.search(r"\.rec-meter\[hidden\]\s*\{\s*display:\s*none", css) is not None
-            and "setMeterVisible(true)" in box and "setMeterVisible(false)" in box)
+            and "setMeterVisible(true)" in box_js and "setMeterVisible(false)" in box_js)
     finally:
         FakeMicCheck.error_next = None
         panel_recordings.MIC_CHECK, panel_recordings.MIC_TEST_SECONDS = real
@@ -1470,6 +1471,7 @@ def trial_recording_checks(client, token):
           mock.patch.object(obs_engine.system_load, "Watch", return_value=watch),
           mock.patch.object(panel_recordings.log, "info") as log):
         box = section(client.get("/settings").get_data(as_text=True))
+        box_js = panel_scripts(box)
         css = panel_css()
         test_form = (re.findall(r'<form[^>]*id="rec-test-form".*?</form>', box, re.S) or [""])[0]
         first = client.post(url, data={"token": token})
@@ -1483,8 +1485,8 @@ def trial_recording_checks(client, token):
             and re.search(r'id="rec-test-open"[^>]*hidden', test_form) is not None
             and re.search(r'id="rec-test-delete"[^>]*hidden', test_form) is not None
             and re.search(r"#rec-test-form\s+\.btn\[hidden\]\s*\{\s*display:\s*none", css) is not None
-            and all(label in box for label in ("取消试录", "停止试录", "重新试录", "打开所在目录", "删除试录"))
-            and "video.removeAttribute(\"src\")" in box and "videoLoaded = false" in box)
+            and all(label in box_js for label in ("取消试录", "停止试录", "重新试录", "打开所在目录", "删除试录"))
+            and "video.removeAttribute(\"src\")" in box_js and "videoLoaded = false" in box_js)
         if first.status_code != 200:
             return out
         try:
@@ -2183,6 +2185,7 @@ def settings_checks(client, token, base):
                                                             "encoders": machine["encoders"], "why": None,
                                                             "h264": "obs_nvenc_h264_tex", "hevc": "obs_nvenc_hevc_tex", "av1": None})
         full_h264 = client.get("/settings").get_data(as_text=True)
+        full_h264_js = panel_scripts(full_h264)
         box_h264 = section(full_h264)
         box_hevc, said_hevc = note(client, "/settings/recording/quality", {**good, "codec": "hevc"}, token)
         out[f"默认 H.264 时 H.265 降级提示 hidden，切到 hevc 保存后显示且脚本绑定切换（{said_hevc}）"] = (
@@ -2191,8 +2194,8 @@ def settings_checks(client, token, base):
             and app_settings.get("recording_codec") == "hevc"
             and 'id="rec-codec-hevc-note">' in box_hevc
             and 'id="rec-codec-hevc-note" hidden' not in box_hevc
-            and 'getElementById("rec-codec-hevc-note")' in full_h264
-            and 'hevcNote.hidden = f.codec.value !== "hevc"' in full_h264)
+            and 'getElementById("rec-codec-hevc-note")' in full_h264_js
+            and 'hevcNote.hidden = f.codec.value !== "hevc"' in full_h264_js)
         note(client, "/settings/recording/quality", good, token)  # 改回 H.264
         machine["encoders"] = ["obs_nvenc_h264_tex", "obs_x264"]
         app_settings.set_value(panel_recordings.CHECK_KEY, {"obs": str(FAKE_OBS), "version": panel_recordings.CHECK_VERSION,
