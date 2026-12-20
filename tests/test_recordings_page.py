@@ -2431,7 +2431,7 @@ def checks(extra=None):
     out["点了刷新图标转圈（aria-busy，样式是公共的 .refresh-btn），按钮上不写内联 onclick"] = (
         "data-page-refresh" in refresh_tag and "onclick" not in refresh_tag
         and re.search(r'\[data-page-refresh\]"\)\.forEach.*?setAttribute\("aria-busy", "true"\);\s*location\.reload\(\)',
-                      raw, re.S) is not None
+                      panel_scripts(raw), re.S) is not None
         and '.refresh-btn[aria-busy="true"] svg' in panel_css())
     intro = text(re.findall(r'<div class="rec-intro">.*?</div>', raw, re.S)[0]) if 'class="rec-intro"' in raw else ""
     want = ("录像功能当前尚处于试验性阶段，如果有录像不稳定的情况，请下载OBS软件之后在设置里选用OBS方案录制、"

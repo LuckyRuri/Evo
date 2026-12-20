@@ -19,6 +19,7 @@ import threading
 from datetime import datetime, timedelta
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_scripts
 
 import app_settings
 import global_stats
@@ -190,7 +191,7 @@ def checks():
     global_stats.CACHE_PATH.unlink(missing_ok=True)
     loading_pages = [page("/"), page("/stats")]
     out["还没下载过时，总览页、数据页都带着后台下载的脚本"] = all(
-        'data-fetch="1"' in p and 'card.dataset.fetch !== "1"' in p for p in loading_pages)
+        'data-fetch="1"' in p and 'card.dataset.fetch !== "1"' in panel_scripts(p) for p in loading_pages)
     client.post("/stats/everyone/refresh", data={"token": token})
 
     rows = [{**row, "legend": "恶灵", "damage": 5000}] * 3

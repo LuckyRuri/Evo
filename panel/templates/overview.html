@@ -269,10 +269,10 @@
   "today": today,
   "gameScreenUrl": url_for('game_screen'),
   "todayUrl": url_for('overview_today'),
-  "predatorAuto": bool(predator and not predator.ask),
-  "refreshPredatorUrl": url_for('refresh_predator'),
-  "mapsAuto": bool(maps and not maps.ask),
-  "refreshMapsUrl": url_for('refresh_maps')
+  "predatorAuto": (true if (predator and not predator.ask) else false),
+  "refreshPredatorUrl": (url_for('refresh_predator') if (predator and not predator.ask) else ""),
+  "mapsAuto": (true if (maps and not maps.ask) else false),
+  "refreshMapsUrl": (url_for('refresh_maps') if (maps and not maps.ask) else "")
 }|tojson }}</script>
 <script src="{{ url_for('static', filename='js/overview.js', v=asset_tag) }}"></script>
 {% endblock %}

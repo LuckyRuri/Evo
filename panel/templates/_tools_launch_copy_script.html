@@ -3,7 +3,7 @@
   "labels": labels,
   "perAccount": per_account,
   "nameBlocked": name_blocked,
-  "signedIn": bool(signed_in),
+  "signedIn": (true if signed_in else false),
   "urls": {
     "list": url_for('tools.presets'),
     "share": url_for('tools.share'),

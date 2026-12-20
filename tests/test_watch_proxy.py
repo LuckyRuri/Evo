@@ -30,6 +30,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_scripts
 
 import app_settings
 import bili_login
@@ -558,7 +559,7 @@ def unavailable_and_panel_checks(out):
             watch_data_on["proxy"]["enabled"] is True
             and watch_data_on["proxy"]["display"] == f"http://***@127.0.0.1:{dead_port}"
             and "secretpwd" not in watch_page_on
-            and "直播代理不可用，连不上 Twitch" in watch_page_on
+            and "直播代理不可用，连不上 Twitch" in panel_scripts(watch_page_on)
             and dm_on["ok"] is True and dm_on["feed"] == f"/esports/danmaku-feed/twitch-hal?s=0&t={token}"
             and sse.status_code == 200 and '"代理弹幕 OK"' in sse.get_data(as_text=True) and '"#00FFAA"' in sse.get_data(as_text=True)
             and dm_off["ok"] is True and "feed" not in dm_off and dm_off["url"].startswith("wss://")

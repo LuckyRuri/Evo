@@ -191,7 +191,7 @@
 <script src="{{ url_for('static', filename='js/esports.js', v=asset_tag) }}"
         data-loaded="{{ '1' if loaded else '0' }}"
         data-live="{{ '1' if live else '0' }}"
-        data-streamers="{{ '1' if streamers else '0' }}"
-        data-live-url="{{ url_for('esports.live') }}"></script>
+        data-streamers="{{ '1' if streamers else '0' }}"{% if live or streamers %}
+        data-live-url="{{ url_for('esports.live') }}"{% endif %}></script>
 {% endif %}
 {% endblock %}

@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_scripts
 
 import esports_data
 import live_status
@@ -132,7 +133,9 @@ def main():
     finally:
         live_status.query = real_query
     out["页面上给\"几位选手在播\"留了位置（先写\"正在看谁在播…\"），由脚本问 /esports/live 填上"] = (
-        raw.count('data-es-count="live') == 2 and "正在看谁在播…" in first and 'fetch("/esports/live"' in raw)
+        raw.count('data-es-count="live') == 2 and "正在看谁在播…" in first
+        and 'data-live="1"' in raw and 'data-live-url="/esports/live"' in raw
+        and "fetch(liveUrl" in panel_scripts(raw))
 
     watch = client.get("/esports/live1/watch")
     gone = client.get("/esports/no-such/watch")
@@ -148,7 +151,7 @@ def main():
     out["没有正在进行的：写下一场什么时候开始；没有最近结束的就不显示那一块，也不问几位选手在播（只有\"主播\"一块问一次）"] = (
         f"现在没有正在进行的赛事，下一场 {panel_esports.day_text(soon, NOW)} {soon:%H:%M} 开始。" in text(quiet)
         and section(quiet, "即将开始") and not section(quiet, "最近结束") and "data-es-count" not in quiet
-        and quiet.count('fetch("/esports/live"') == 1)
+        and 'data-live="0"' in quiet and 'data-streamers="1"' in quiet and 'data-live-url="/esports/live"' in quiet)
 
     # ---- 主播名单（2026-11-19）----
     silent = [{"id": "none-0123456789ab", "name": "不播的", "team": "甲队", "platform": "none", "room": ""}]
@@ -183,7 +186,9 @@ def main():
         and 'data-room="https://live.douyin.com/abc"' in cards[11] and 'id="es-st-count"' in block and "正在看谁在播…" in text(block)
         and '<ul class="es-st-grid" id="es-st-grid" hidden>' in block and '<details class="es-st-more" id="es-st-more" hidden>' in block
         and 'id="es-st-none" hidden' in block
-        and 'id="es-st-refresh"' in block and with_list.count('fetch("/esports/live"') == 2) if len(cards) == 12 else False
+        and 'id="es-st-refresh"' in block and 'data-live="1"' in with_list and 'data-streamers="1"' in with_list
+        and 'data-live-url="/esports/live"' in with_list
+        and panel_scripts(with_list).count("fetch(liveUrl") == 2) if len(cards) == 12 else False
     asked.clear()
 
     def streamer_query(players):

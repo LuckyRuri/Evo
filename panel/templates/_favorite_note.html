@@ -14,6 +14,6 @@
   "watchUrl": url_for("recordings.watch"),
   "favoriteMatchUrl": url_for("recordings.favorite_match"),
   "token": token,
-  "shortcut": ({"group": shortcut.group, "matchId": shortcut.match_id, "enabled": bool(shortcut.enabled)} if shortcut else None)
+  "shortcut": ({"group": shortcut.group, "matchId": shortcut.match_id, "enabled": (true if shortcut.enabled else false)} if shortcut else none)
 }|tojson }}</script>
 <script src="{{ url_for('static', filename='js/favorite_note.js', v=asset_tag) }}"></script>

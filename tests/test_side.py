@@ -165,7 +165,7 @@ def main():
     saved = client.post(endpoint, data={"token": token, "seconds": "5"})
     out["等待秒数保存在本地设置，并在其他页面和设置页恢复"] = (
         saved.status_code == 302 and app_settings.get("sidebar_auto_seconds") == 5
-        and 'var autoSeconds = 5' in client.get("/matches").get_data(as_text=True)
+        and '"sidebarAutoSeconds": 5' in client.get("/matches").get_data(as_text=True)
         and 'value="5" aria-describedby="sidebar-auto-desc sidebar-auto-status"' in client.get("/settings").get_data(as_text=True))
     out["拒绝非法秒数，不覆盖已保存的设置"] = all(
         client.post(endpoint, data={"token": token, "seconds": value}).status_code == 400
@@ -178,7 +178,7 @@ def main():
         quick.status_code == 200 and quick.get_json() == {"ok": True, "text": "已保存", "reload": False, "seconds": 9}
         and bad.status_code == 400 and bad.get_json()["text"] == "没保存：要填 0 到 600 之间的整数"
         and app_settings.get("sidebar_auto_seconds") == 9
-        and "window.evoSetAutoSeconds = function" in client.get("/matches").get_data(as_text=True))
+        and "window.evoSetAutoSeconds = function" in panel_scripts(client.get("/matches").get_data(as_text=True)))
     # 2026-11-28 用户要的：设置页去掉"保存"按钮，改了就存（没开脚本时 <noscript> 里还有）
     page = client.get("/settings").get_data(as_text=True)
     shown = re.sub(r"<noscript>.*?</noscript>", "", page, flags=re.S)
@@ -186,7 +186,7 @@ def main():
         ">保存</button>" not in shown
         and all(re.search(rf'id="{form}"[^>]*data-autosave', page) for form in
                 ("sidebar-auto-form", "language-form", "aspect-form", "channel-form"))
-        and page.count("data-autosave-status") >= 4 and 'form[data-autosave]' in page)
+        and page.count("data-autosave-status") >= 4 and 'form[data-autosave]' in panel_scripts(page))
     client.post(endpoint, data={"token": token, "seconds": "0"})
     out["0 秒关闭自动收起；旧设置损坏时安全回到关闭"] = panel_app.sidebar_auto_seconds() == 0
     for invalid in (None, "5", True, -1, 601, {}):

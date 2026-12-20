@@ -353,8 +353,8 @@
   "updateProgressUrl": url_for('updates.update_progress'),
   "dataMoveProgressUrl": url_for('data.data_move_progress'),
   "pickFolderUrl": url_for('data.pick_folder_dialog'),
-  "promoAuto": promo_auto(),
-  "promoRefreshUrl": url_for('promo.refresh'),
+  "promoAuto": (true if promo_auto() else false),
+  "promoRefreshUrl": (url_for('promo.refresh') if promo_auto() else ""),
   "promoCloseUrl": url_for('promo.close')
 }|tojson }}</script>
 <script src="{{ url_for('static', filename='js/base_common.js', v=asset_tag) }}"></script>

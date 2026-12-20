@@ -214,12 +214,13 @@ def route_checks(out, folder, client):
 
     post("/esports/follow/douyu-1", on="1")
     page = client.get("/esports").get_data(as_text=True)
+    page_js = panel_scripts(page)
     config = json.loads(re.search(r'<script type="application/json" id="follow-data">(.*?)</script>', page, re.S).group(1))
     stars = re.findall(r'<button type="button" class="fav-star es-st-star" data-follow="([^"]*)" data-name="([^"]*)"', page)
     out["电竞页：最上面有\"我关注的\"一块（开播通知的开关、关注的主播、有比赛的那几场由脚本画），排在\"正在进行\"前面"] = (
         'id="es-fav"' in page and page.find('id="es-fav"') < page.find('id="h-es-live"') and 'id="es-fav-notify"' in page
         and 'role="switch"' in page[page.find('id="es-fav-notify"') - 80:page.find('id="es-fav-notify"') + 80]
-        and 'id="es-fav-events"' in page and "window.esRegroup" in page)
+        and 'id="es-fav-events"' in page and "window.esRegroup" in page_js)
     out["电竞页：每张主播卡片旁边一个星星按钮（和卡片的链接并排，不在链接里面）；名字只当纯文字"] = (
         [pid for pid, _ in stars] == ["douyu-1", "bilibili-2", "douyin-abc", "huya-9", "douyu-901"]
         and "<b>不播的</b>" not in page.split('id="follow-data"')[0]
@@ -229,7 +230,7 @@ def route_checks(out, folder, client):
         and config["notify_url"] == "/esports/follow-notify" and config["token"] == token and config["max"] == follows.MAX)
     out["第一次关注时问\"开播时要不要通知\"的对话框：说清楚多久问一次平台、只问关注的、Apex 开着时不问"] = (
         'id="follow-dialog"' in page and "5</span> 分钟" in page and "只问你关注的主播" in page and "Apex 开着的时候不问也不提醒" in page
-        and "cfg.notify === null && !asked" in page)
+        and "cfg.notify === null && !asked" in page_js)
 
     serve(folder, [event("live", NOW - timedelta(hours=1), ["甲队", "乙队"],
                          main=[{"id": "bilibili-900", "name": "官方直播", "platform": "bilibili", "room": "900"}])])

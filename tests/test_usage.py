@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_scripts
 
 import evo_usage
 import panel_app
@@ -364,9 +365,10 @@ def panel_checks(folder):
     out["/usage：回现在的 CPU、内存、分开的文字"] = (
         set(now) == {"cpu", "memory", "parts"} and now["memory"].endswith(" MB") and now["cpu"].endswith("%")
         and first["parts"].startswith("托盘"))
+    html_js = panel_scripts(html)
     out["脚本每 2 秒问一次 /usage，窗口最小化时不问；点了展开、点外面和 Esc 收起"] = (
-        "setInterval(update, 2000)" in html and 'document.visibilityState !== "visible"' in html
-        and "setOpen(panel.hidden)" in html and '"Escape"' in html and "box.contains(e.target)" in html)
+        "setInterval(update, 2000)" in html_js and 'document.visibilityState !== "visible"' in html_js
+        and "setOpen(panel.hidden)" in html_js and '"Escape"' in html_js and "box.contains(e.target)" in html_js)
     return out
 
 

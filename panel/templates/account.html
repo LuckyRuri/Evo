@@ -419,7 +419,7 @@
 
 <script id="evo-account-cfg" type="application/json">{{ {
   "token": token,
-  "signedIn": bool(me),
+  "signedIn": (true if me else false),
   "total": total,
   "deleteShotsHint": "" if keep_shots else "和对局截图",
   "urls": {

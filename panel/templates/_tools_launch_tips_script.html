@@ -2,7 +2,7 @@
   "token": token,
   "perAccount": tips_per_account,
   "effectMin": effect_min,
-  "signedIn": bool(signed_in),
+  "signedIn": (true if signed_in else false),
   "urls": {
     "list": url_for('tools.tips'),
     "submit": url_for('tools.submit_tip'),

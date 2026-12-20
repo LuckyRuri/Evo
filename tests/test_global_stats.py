@@ -23,7 +23,7 @@ import time
 from datetime import date, datetime, timedelta
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
-from _bootstrap import track_inflight_waiters
+from _bootstrap import panel_scripts, track_inflight_waiters
 
 import app_settings
 import global_stats
@@ -275,7 +275,8 @@ def checks():
     Handler.requests.clear()
     first = page()
     out["开了、还没下载过：写\"正在下载\"，页面打开就自动下载（页面本身不等网络）"] = (
-        "正在下载全体玩家的数据" in first and "refresh();" in first and not summary_gets())
+        "正在下载全体玩家的数据" in first and 'data-fetch-now="1"' in first
+        and "if (fetchNow) refresh();" in panel_scripts(first) and not summary_gets())
     result = client.post("/stats/everyone/refresh", data={"token": token}).get_json()
     gets = summary_gets()
     out["刷新：下载一次汇总，存进数据文件夹"] = (
@@ -288,7 +289,7 @@ def checks():
     full = page()
     out["下载好：人数、局数、更新时间（本机时间），有刷新按钮，不再自动下载"] = (
         "12</span> 名玩家" in full and "340</span> 局" in full and "更新于 今天" in full
-        and 'id="everyone-refresh"' in full and "refresh();" not in full)
+        and 'id="everyone-refresh"' in full and 'data-fetch-now="0"' in full)
     hot, combos = page("/stats/legends?view=all&range=all"), page("/stats/combos?view=all&range=all")
     out["两列卡片：传奇热度、热门组合、大家常用的武器、你在 Evo 玩家中；段位分布在下面"] = (
         re.search(r'<div class="stats-grid">.*id="h-hot".*id="h-combos".*id="h-weapons".*id="h-you".*</div>\s*<details', full, re.S)
@@ -426,7 +427,7 @@ def checks():
     later = datetime.strptime(cache["fetched_at"], "%Y-%m-%d %H:%M:%S")
     out["24 小时内不重新下载，过了 24 小时（或电脑时间往回调了）自动下载"] = (
         not global_stats.stale(cache, later + timedelta(hours=23)) and global_stats.stale(cache, later + timedelta(hours=24))
-        and global_stats.stale(cache, later - timedelta(minutes=5)) and "refresh();" not in page() and not summary_gets())
+        and global_stats.stale(cache, later - timedelta(minutes=5)) and 'data-fetch-now="0"' in page() and not summary_gets())
 
     # ---- 下载不成 ----
     before = global_stats.CACHE_PATH.read_text(encoding="utf-8")

@@ -394,11 +394,12 @@ def main():
     # ---- 主舞台最多 24 路（2026-11-21）----
     serve(folder, main=[{"id": f"bilibili-9{n:02d}", "name": f"第 {n} 路", "platform": "bilibili", "room": f"9{n:02d}"} for n in range(1, 31)])
     wide = client.get("/esports/live/watch").get_data(as_text=True)
+    wide_js = panel_scripts(wide)
     stage = re.search(r'<details class="watch-team-box watch-main-box".*?</details>', wide, re.S).group(0)
     out["主舞台最多 24 路：多出来的不要；这一栏最下面有一行\"没开播的 N 路\"（脚本填字，在播的排前面、没开播的收起来，点了才列出来）"] = (
         stage.count('class="watch-p"') == 24 and stage.count("data-main-more") == 1 and 'aria-expanded="false" hidden' in stage
         and sum(1 for p in page_data(wide)["players"] if p["main"]) == 24
-        and "var MAIN_FOLD = 4;" in wide and "st.mainOpen = !st.mainOpen; renderList();" in wide
+        and "var MAIN_FOLD = 4;" in wide_js and "st.mainOpen = !st.mainOpen; renderList();" in wide_js
         and wide.count("data-main-more aria") == 1)
     serve(folder)
     out["没有主舞台的赛事没有\"没开播的 N 路\"那一行"] = (
@@ -557,12 +558,12 @@ def main():
         patched.startswith(mpegts_patch.HEADER) and mpegts_patch.NEW in patched and mpegts_patch.NEW2 in patched
         and mpegts_patch.OLD not in patched and unknown is not None and "版本变了" in unknown)
     out["看直播页：收紧 mpegts 回溯缓冲并在停播切流时移除全局点击监听、分步销毁播放器与清空视频和 iframe"] = (
-        "autoCleanupMaxBackwardDuration: 30" in raw
-        and "autoCleanupMinBackwardDuration: 15" in raw
-        and 'document.removeEventListener("click", cell.onDocClick)' in raw
-        and "try { player.destroy(); } catch (e) {}" in raw
-        and 'video.removeAttribute("src")' in raw
-        and 'frame.src = "about:blank"' in raw)
+        "autoCleanupMaxBackwardDuration: 30" in raw_js
+        and "autoCleanupMinBackwardDuration: 15" in raw_js
+        and 'document.removeEventListener("click", cell.onDocClick)' in raw_js
+        and "try { player.destroy(); } catch (e) {}" in raw_js
+        and 'video.removeAttribute("src")' in raw_js
+        and 'frame.src = "about:blank"' in raw_js)
 
     # ---- 状态缓存锁收缩与差量查询契约测试 ----
     serve(folder, main=[{"id": "bilibili-900", "name": "官方直播", "platform": "bilibili", "room": "900"}])
