@@ -64,27 +64,22 @@ def invalidate_cache():
         rec_mod._clear_video_owner_cache()
 
 
-def _wal_stamp(path_str):
-    """读取 WAL 文件状态指纹；不存在或为 0 字节（无未合并写入）时归一为 None。"""
+def _has_active_wal(path_str):
+    """检查是否存在非空 WAL 文件（有未 checkpoint 到主库的写入）。
+    不存在或为 0 字节的 -wal 表示所有提交已落主库，主库头 change_counter 权威有效。"""
     wal = path_str + "-wal"
     try:
-        wst = os.stat(wal)
-    except OSError:
-        return None
-    if wst.st_size == 0:
-        return None
-    try:
-        with open(wal, "rb") as f:
-            wal_head = f.read(32)
-    except OSError:
+        return os.stat(wal).st_size > 0
+    except FileNotFoundError:
         return False
-    return wst.st_ino, wst.st_mtime_ns, wst.st_size, wal_head
+    except OSError:
+        return True
 
 
 def _file_stamp(path_str):
-    """读取 SQLite 头变更计数、inode 与 WAL 状态供跨连接/跨进程缓存校验。"""
-    wal_before = _wal_stamp(path_str)
-    if wal_before is False:
+    """读取 SQLite 头变更计数与 inode 供跨连接/跨进程缓存校验；
+    若存在非空 -wal（有未合并写入）则返回 None，安全回退连库走 PRAGMA data_version。"""
+    if _has_active_wal(path_str):
         return None
     try:
         st = os.stat(path_str)
@@ -93,10 +88,9 @@ def _file_stamp(path_str):
         change_counter = header[24:28] if len(header) >= 28 else b""
     except OSError:
         return None
-    wal_after = _wal_stamp(path_str)
-    if wal_after is False or wal_after != wal_before:
+    if _has_active_wal(path_str):
         return None
-    return st.st_ino, change_counter, st.st_mtime_ns, st.st_size, wal_after
+    return st.st_ino, change_counter, st.st_mtime_ns, st.st_size
 
 
 def db_change_stamp(conn):
