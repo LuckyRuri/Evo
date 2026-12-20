@@ -219,7 +219,11 @@ class FreshFrames:
             return frame
         self.fresh = False
         self.stale += 1
-        return None if self.last is None else self.last.copy()
+        if self.last is None:
+            return None
+        view = self.last.view()
+        view.flags.writeable = False
+        return view
 
 
 class DxcamWarnings(logging.Handler):

@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.parse
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 
 from flv_relay import RelayError
 
@@ -29,13 +30,26 @@ MIMETYPE = "video/mp2t"
 PACKET = 188          # TS 一个包的长度，每个包以 0x47 开头
 H264, HEVC = 0x1B, 0x24  # 节目表里画面的编码编号
 MAX_SEEN = 400        # 记着最近转过的这么多段（认"新"用）
+_MULTI_PART_TLDS = frozenset({
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+    "co.uk", "org.uk", "ac.uk", "co.jp", "ne.jp", "or.jp",
+    "com.tw", "org.tw", "com.hk", "org.hk", "com.au", "com.sg",
+    "com.br", "co.kr", "co.nz", "com.mx",
+})
+
+
+def _site_key(hostname):
+    labels = hostname.rstrip(".").lower().split(".")
+    if len(labels) >= 3 and ".".join(labels[-2:]) in _MULTI_PART_TLDS:
+        return tuple(labels[-3:])
+    return tuple(labels[-2:])
 
 
 def same_site(url, base):
-    """url 是不是和 base 同一个站的 https 地址（主机名最后两段一样，如 xxx.bilivideo.com）。"""
+    """url 是不是和 base 同一个站的 https 地址（兼顾常见二级公共后缀，如 xxx.bilivideo.com / a.example.com.cn）。"""
     a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
     return (a.scheme == "https" and b.scheme == "https" and bool(a.hostname) and bool(b.hostname)
-            and a.hostname.split(".")[-2:] == b.hostname.split(".")[-2:])
+            and _site_key(a.hostname) == _site_key(b.hostname))
 
 
 def parse_playlist(text, base):
@@ -114,7 +128,13 @@ class HlsRelay:
         self.back, self.poll, self.parallel, self.retries = max(1, back), poll, max(1, parallel), retries
         self.stale, self.tick, self.first_wait = stale, tick, first_wait
         self.clock, self.sleep = clock, sleep
-        self.spawn = spawn or (lambda fn: threading.Thread(target=fn, name="hls-segment", daemon=True).start())
+        self._pool = None
+        if spawn is None:
+            self._pool = ThreadPoolExecutor(max_workers=self.parallel, thread_name_prefix="hls-segment")
+            self.spawn = self._pool.submit
+        else:
+            self.spawn = spawn
+        self._notify = threading.Event()
         self.on_event = on_event or (lambda _text: None)
         self.closed = False
         self.segments = 0            # 转了几段
@@ -129,6 +149,21 @@ class HlsRelay:
         """停下（页面换了选手、关了直播、关了窗口）。可以从别的线程调用。"""
         # 此处有意为之 close 可能跨线程调用 缓冲清空留在 stream 同线程 finally 避免并发竞态
         self.closed = True
+        self._notify.set()
+        self._shutdown_pool()
+
+    def _wait(self, seconds):
+        if self.sleep is time.sleep:
+            self._notify.wait(seconds)
+            self._notify.clear()
+        else:
+            self.sleep(seconds)
+
+    def _shutdown_pool(self):
+        pool = self._pool
+        if pool is not None:
+            self._pool = None
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _clear_buffers(self):
         self._first = b""
@@ -184,6 +219,7 @@ class HlsRelay:
         except Exception as e:  # noqa: BLE001  连不上、不是 200，或者别的错：都只算这一段没取到
             job["error"] = e
         job["done"] = True
+        self._notify.set()
 
     def _launch(self):
         """队里的段开始下载：同时最多 parallel 段。"""
@@ -212,7 +248,7 @@ class HlsRelay:
             while not first["done"]:
                 if self.closed or self.clock() - began > self.first_wait:
                     raise self._fail("upstream", "连不上平台的视频服务器（等第一段等太久）")
-                self.sleep(self.tick)
+                self._wait(self.tick)
             data = first["data"]
             if data is None:
                 raise self._fail("upstream", f"连不上平台的视频服务器（{first['error']}）")
@@ -226,6 +262,7 @@ class HlsRelay:
         except BaseException:
             self.closed = True
             self._clear_buffers()
+            self._shutdown_pool()
             raise
 
     def stream(self):
@@ -276,7 +313,8 @@ class HlsRelay:
                     continue
                 if self._ended and not self._jobs and not self._queue:
                     return
-                self.sleep(self.tick)
+                self._wait(self.tick)
         finally:
             self.closed = True
             self._clear_buffers()
+            self._shutdown_pool()

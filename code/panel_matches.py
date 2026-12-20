@@ -150,14 +150,14 @@ def matches():
     # 点开一局：先只展开两名队友；识别截图和修改表单要再点"详情与修改"（detail=1）。待确认的局直接全部展开
     # 分享这一局：待确认的局不能分享（数据还没确认）
     share = None
-    for r in rows:
+    for r, raw_row in zip(rows, raw):
         if r["id"] == open_id:
             r["mates"] = [mate_view(m) for m in storage.teammates_of(db(), open_id)]
             r["show_detail"] = r["needs_review"] or request.args.get("detail") == "1"
             if r["show_detail"] and r["has_evidence"]:  # 截图的宽高：事先留好位置，下载完不把修改表单推下去
-                r["shot_size"] = screenshots.image_size(storage.get_match(db(), open_id)["evidence_path"])
+                r["shot_size"] = screenshots.image_size(raw_row["evidence_path"])
             if r["show_detail"]:  # 地图是按当时的轮换补上的（开局画面没认出来，2026-12-05）、玩家后来没改过
-                edited = (storage.get_match(db(), open_id)["edited"] or "").split(",")
+                edited = (raw_row["edited"] or "").split(",")
                 r["map_from_rotation"] = "map" not in edited and any(
                     x["value"] == r["form"]["map"] for x in storage.readings_of(db(), open_id, "map")
                     if x["source"] == SOURCE_ROTATION)

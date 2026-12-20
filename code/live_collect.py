@@ -1360,9 +1360,15 @@ def collect(db_path=None, interval=1.0, fast=0.3, summary_timeout=10.0, match_in
         nonlocal detector, roi_rev
         overrides = screen_rois.setdefault(language, {})
         box = resolved.field_rois.get(name)
+        had = name in overrides
+        prev = overrides.get(name)
         if box is None:
+            if not had:
+                return
             overrides.pop(name, None)
         else:
+            if had and prev == box:
+                return
             overrides[name] = box
         detector.set_roi_overrides(overrides, language)
         roi_rev += 1

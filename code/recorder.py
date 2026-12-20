@@ -618,12 +618,20 @@ def protected_usage(videos):
 def enforce_limit(out_dir, max_bytes, log=print):
     """录像文件夹超过上限时，从最旧的录像删起（MP4 和同名的 .json、.jpg 一起删），直到不超过。返回删掉的 MP4。
     快速剪辑与收藏的整局及片段算进已用的空间，清理时跳过。"""
-    videos = sorted(video_files(out_dir), key=lambda p: p.stat().st_mtime)
+    entries = []
+    for p in video_files(out_dir):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        entries.append((st.st_mtime, st.st_size, p))
+    entries.sort(key=lambda item: item[0])
+    videos = [p for _, _, p in entries]
     hide_sidecars(videos)  # 以前录的旁边的 .json、.jpg 也藏起来（#12）
-    total = sum(p.stat().st_size for p in videos)
+    total = sum(size for _, size, _ in entries)
     protected = 0
     removed, stuck, unreadable = [], [], []
-    for video in videos:
+    for _, cached_size, video in entries:
         if total < max_bytes:
             break
         try:
@@ -643,6 +651,9 @@ def enforce_limit(out_dir, max_bytes, log=print):
                         path.unlink(missing_ok=True)
                     except OSError:
                         pass
+        except FileNotFoundError:
+            total -= cached_size
+            continue
         except OSError as e:
             # 录像目录锁或 MP4 被占用时跳过，等下一次清理。
             # 以前这里没包 try，一次删不掉就把后台线程带走（日志里什么都没有），录像上限形同虚设（2026-12-06）

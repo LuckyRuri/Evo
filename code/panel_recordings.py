@@ -61,6 +61,7 @@
 """
 
 import atexit
+import bisect
 import ctypes
 import json
 import logging
@@ -218,9 +219,42 @@ def _started(video, meta):
         return datetime.fromtimestamp(video.stat().st_mtime)
 
 
+_LOAD_CACHE_LOCK = threading.Lock()
+_LOAD_CACHE = {}
+_LOAD_CACHE_MAX = 1024
+_HIDDEN_SEEN = {}
+_THUMB_LOCK = threading.Lock()
+_THUMB_FLIGHTS = {}
+
+
+def _file_sig(path):
+    try:
+        st = Path(path).stat()
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _invalidate_video_cache(video):
+    norm = os.path.normcase(str(Path(video)))
+    with _LOAD_CACHE_LOCK:
+        _LOAD_CACHE.pop(norm, None)
+        _HIDDEN_SEEN.pop(norm, None)
+
+
 def load(video):
-    """一个录像的信息（字典）。"""
+    """一个录像的信息（字典）。按视频和旁注文件的 mtime/大小缓存解析结果，减少重复读盘。"""
+    video = Path(video)
+    st = video.stat()
     sidecar_stat = recording_accounts._sidecar_stat(video)
+    norm = os.path.normcase(str(video))
+    cache_key = (st.st_ino, st.st_mtime_ns, st.st_size, sidecar_stat)
+    with _LOAD_CACHE_LOCK:
+        hit = _LOAD_CACHE.get(norm)
+    if hit is not None and hit[0] == cache_key:
+        item = dict(hit[1])
+        item["when"] = when_text(item["started"])
+        return item
     meta = highlights.read_meta(video)
     if not isinstance(meta, dict):
         meta = {}
@@ -266,11 +300,12 @@ def load(video):
     full = recorder.group_path(video, meta)
     group = f"{full.parent.name}/{full.stem}"
     first_frame = meta.get("first_frame") if isinstance(meta.get("first_frame"), (int, float)) else 0
-    return {
+    file_size = st.st_size
+    loaded = {
         "id": f"{video.parent.name}/{video.stem}", "path": video, "started": started,
         "end": started + timedelta(seconds=first_frame + span),
         "when": when_text(started), "duration": duration, "clock": clock(duration),
-        "size": video.stat().st_size, "size_text": size_text(video.stat().st_size),
+        "size": file_size, "size_text": size_text(file_size),
         "legend": legend, "title": legend or "录像", "unfinished": "_未完成" in video.stem,
         "black": bool(meta.get("black")),  # 录完抽帧看出整段全黑（obs_control.ObsRecording.finish）
         "embedded": bool(isinstance(meta.get("obs"), dict) and meta["obs"].get("embedded")),  # 内置 OBS 录的（黑屏时说的话不一样）
@@ -279,6 +314,11 @@ def load(video):
         "sidecar_stat": sidecar_stat, "full_path": full,
         "clip": clip, "group": group,
     }
+    with _LOAD_CACHE_LOCK:
+        if len(_LOAD_CACHE) >= _LOAD_CACHE_MAX:
+            _LOAD_CACHE.pop(next(iter(_LOAD_CACHE)))
+        _LOAD_CACHE[norm] = (cache_key, loaded)
+    return dict(loaded)
 
 
 def spaced(name):
@@ -330,14 +370,30 @@ def group_marks(events, duration):
 
 
 def entries():
-    """全部录像，从新到旧。以前录的旁边还没隐藏的 .json、.jpg 顺便藏起来（反馈版 #12，2026-12-01 用户定的）。"""
+    """全部录像，从新到旧。仅对新出现或旁注文件发生变化的录像补设隐藏属性，避免每次翻页重复调用系统 API。"""
     videos = _videos(folder())
-    recorder.hide_sidecars(videos)
+    to_hide = []
+    pending_sigs = []
+    with _LOAD_CACHE_LOCK:
+        for video in videos:
+            norm = os.path.normcase(str(video))
+            sig = (_file_sig(video.with_suffix(".json")), _file_sig(video.with_suffix(".jpg")))
+            if _HIDDEN_SEEN.get(norm) != sig:
+                to_hide.append(video)
+                pending_sigs.append((norm, sig))
+    if to_hide:
+        recorder.hide_sidecars(to_hide)
+        with _LOAD_CACHE_LOCK:
+            if len(_HIDDEN_SEEN) >= _LOAD_CACHE_MAX * 2:
+                _HIDDEN_SEEN.clear()
+            for norm, sig in pending_sigs:
+                _HIDDEN_SEEN[norm] = sig
     items = []
     for video in videos:
         try:
             items.append(load(video))
         except FileNotFoundError:
+            _invalidate_video_cache(video)
             continue  # 后台可能在列出文件后清掉这一局
     return sorted(items, key=lambda r: r["started"], reverse=True)
 
@@ -358,14 +414,19 @@ def attach_matches(items):
         "SELECT match_id, placement, kills, damage, mode, map, legend, edited, ended_at, account_id, player_name FROM matches "
         "WHERE ended_at BETWEEN ? AND ? ORDER BY ended_at",
         (f"{lo:%Y-%m-%d %H:%M:%S}", f"{hi:%Y-%m-%d %H:%M:%S}")).fetchall()
-    ended_at = [(datetime.strptime(m["ended_at"], "%Y-%m-%d %H:%M:%S"), m) for m in rows]  # 点一次星标也要找一遍，别每个录像都重新换算
+    ended_times = [datetime.strptime(m["ended_at"], "%Y-%m-%d %H:%M:%S") for m in rows]
     for r in items:
         best = None
-        for ended, m in ended_at:
-            if r["started"] <= ended <= r["end"] + MATCH_SLACK:
-                gap = abs((ended - r["end"]).total_seconds())
-                if best is None or gap < best[0]:
-                    best = (gap, m)
+        start_at = r["started"]
+        end_at = r["end"]
+        upper = end_at + MATCH_SLACK
+        idx = bisect.bisect_left(ended_times, start_at)
+        while idx < len(ended_times) and ended_times[idx] <= upper:
+            ended = ended_times[idx]
+            gap = abs((ended - end_at).total_seconds())
+            if best is None or gap < best[0]:
+                best = (gap, rows[idx])
+            idx += 1
         if best:
             m = best[1]
             r["match"] = {"id": m["match_id"], "placement": m["placement"], "kills": m["kills"],
@@ -406,6 +467,8 @@ def _match_recordings():
 
 def match_links(rows):
     """战绩页：{战绩编号: 录像的 id}（有录像的局）。"""
+    if not rows:
+        return {}
     videos = _match_recordings()
     return {row["match_id"]: videos[row["match_id"]]["id"] for row in rows if row["match_id"] in videos}
 
@@ -1110,6 +1173,32 @@ def video():
     return send_file(path, mimetype="video/mp4", conditional=True, max_age=0)  # conditional：支持 Range，能拖进度条
 
 
+def _ensure_thumbnail(path, jpg):
+    """按视频路径去重生成缩略图，防止并发请求重复拉起多个 ffmpeg 互写同一张 .jpg。"""
+    key = os.path.normcase(str(path))
+    with _THUMB_LOCK:
+        event = _THUMB_FLIGHTS.get(key)
+        leader = event is None
+        if leader:
+            event = threading.Event()
+            _THUMB_FLIGHTS[key] = event
+    if not leader:
+        event.wait(65)
+        return jpg.exists()
+    try:
+        if jpg.exists():
+            return True
+        ffmpeg = recorder.find_ffmpeg(DATA_DIR)
+        item = load(path)
+        return bool(ffmpeg and recorder.make_thumbnail(
+            ffmpeg, path, recorder.thumbnail_time([{"t": e["t"]} for e in item["events"]], item["duration"])))
+    finally:
+        with _THUMB_LOCK:
+            if _THUMB_FLIGHTS.get(key) is event:
+                _THUMB_FLIGHTS.pop(key, None)
+        event.set()
+
+
 @bp.route("/recordings/thumb")
 def thumb():
     path = resolve(request.args.get("v"))
@@ -1117,12 +1206,9 @@ def thumb():
         abort(404)
     jpg = path.with_suffix(".jpg")
     if not jpg.exists():  # 录完时没截成（或者是以前的录像）：现在截一张存着
-        ffmpeg = recorder.find_ffmpeg(DATA_DIR)
-        item = load(path)
-        if not ffmpeg or not recorder.make_thumbnail(
-                ffmpeg, path, recorder.thumbnail_time([{"t": e["t"]} for e in item["events"]], item["duration"])):
+        if not _ensure_thumbnail(path, jpg):
             abort(404)
-    return send_file(jpg, mimetype="image/jpeg", max_age=0)
+    return send_file(jpg, mimetype="image/jpeg", conditional=True, max_age=300)
 
 
 def _delete_video(video):
@@ -1132,6 +1218,7 @@ def _delete_video(video):
             extra.unlink(missing_ok=True)
         except OSError:
             pass  # 只剩一个小文件：列表只看 MP4
+    _invalidate_video_cache(video)
     recording_accounts._clear_video_owner_cache()
 
 
@@ -2008,7 +2095,7 @@ def read_obs():
     found = obs_control.find_settings(app_settings.load())
     if found is None:
         return _done("obs", "没找到 OBS 的设置：装了 OBS 吗？要 28 以上的版本（2022 年 8 月以后的）", error=True)
-    app_settings.set_value(obs_control.CONF_KEY, found["conf"])
+    obs_control.save_conf(found["conf"])
     if found["version"] is not None:
         return _done("obs", f"读到了，已连上 OBS {found['version']}".rstrip())
     if not found["enabled"]:
