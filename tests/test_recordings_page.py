@@ -2029,10 +2029,11 @@ def settings_checks(client, token, base):
             'id="rec-codec"' in box and len(codec) == 1 and "disabled" in codec[0] and "不能选" in codec[0]
             and len(hevc_opt) == 1 and why and "AV1（要 RTX 40" in why[0])
         page = client.get("/settings").get_data(as_text=True)
+        page_js = panel_scripts(page)
         out["页面脚本问 Evo 窗口（WebView2）放不放得了 AV1 / H.265：放不了也变灰、写原因（codec 串要写到 profile，"
             "只写 hvc1 时 Chromium 一律回 no）"] = (
-            'codecs="av01.0.08M.08"' in page and "AV1 视频扩展" in page
-            and 'codecs="hvc1.1.6.L153.B0"' in page and "HEVC 视频扩展" in page)
+            'codecs="av01.0.08M.08"' in page_js and "AV1 视频扩展" in page_js
+            and 'codecs="hvc1.1.6.L153.B0"' in page_js and "HEVC 视频扩展" in page_js)
         out["默认：1080p、60 帧、标准、H.264；画质四档按很高、高、标准、省空间排"] = all(re.search(p, box) for p in (
             r'<option value="1080p" selected>1080p（推荐）', r'<option value="60" selected>',
             r'<option value="standard" selected>标准（推荐）', r'<option value="h264" selected>H.264')) and (
