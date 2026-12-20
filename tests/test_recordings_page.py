@@ -1161,7 +1161,7 @@ def right_click_checks(client, token, base):
         out["右键删除要二次确认：弹窗里写文件名、多大、不能恢复；确认以后提交到原来的删除接口（一局全删）"] = (
             'id="rec-del-dialog"' in raw and 'id="rec-del-form"' in raw
             and 'action="/recordings/delete-many"' in raw
-            and "会从电脑上删掉，不能恢复" in raw and 'name="g"' in raw)
+            and "会从电脑上删掉，不能恢复" in raw_js and 'name="g"' in raw)
         out["删完刷新列表停在原来的滚动位置：提交前记下这一页的网址，回来还是这一页才用记下的位置"] = (
             'sessionStorage.setItem("evo-rec-keep", location.pathname + location.search)' in raw_js
             and 'sessionStorage.getItem("evo-rec-keep") === location.pathname + location.search' in raw_js

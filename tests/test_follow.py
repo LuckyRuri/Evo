@@ -24,6 +24,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_scripts
 
 import panel_app
 import panel_overview
@@ -166,7 +167,7 @@ def credits_checks(client):
             and avatars[3] == '<span class="credit-av credit-av-letter contrib-av" aria-hidden="true">w</span>'
             and all('alt=""' in av for _, _, _, _, av, _, _ in rows[:3]),
         "开发者没有头像图片时也显示名字的第一个字": '<span class="credit-av credit-av-letter credit-dev-av" aria-hidden="true">黄</span>' in no_avatar,
-        "鸣谢卡片里鼠标在哪行哪行亮一圈光（页面上有改 --mx、--my 的脚本）": "credit-spot" in page and 'setProperty("--mx"' in page,
+        "鸣谢卡片里鼠标在哪行哪行亮一圈光（页面上有改 --mx、--my 的脚本）": "credit-spot" in page and 'setProperty("--mx"' in panel_scripts(page),
         "合并过 PR 的不超过 5 人时没有\"查看全部贡献者\"": "contrib-more" not in credits,
         "超过 5 人：排行榜只列前五，下面\"查看全部贡献者（还有 3 位）\"，展开以后是\"收起\"（details 自带展开收起，一开始收着）":
             len(many_rows) == panel_settings.CONTRIB_TOP == 5

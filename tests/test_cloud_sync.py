@@ -22,6 +22,7 @@ import threading
 import time
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_scripts
 
 import cv2
 import numpy as np
@@ -366,7 +367,7 @@ def panel_checks(conn):
         'data-howto="wxcode"' in html and "扫一扫" in html and 'data-howto="qr"' in html)
     out["绑定对话框：自己画的二维码提醒微信的扫一扫扫不了，标题跟着码换（反馈版 #32）"] = (
         'class="cloud-warn" data-howto="qr"' in html and "扫不了" in html and "里扫码绑定" in html
-        and "用微信扫一扫绑定" in html and "用微信扫码绑定" not in html)
+        and "用微信扫一扫绑定" in panel_scripts(html) and "用微信扫码绑定" not in html)
     out["没绑好时问：还没绑定"] = client.post("/cloud/check", data={"token": token}, headers=fetch).get_json() == {
         "ok": True, "bound": False}
     add_match(conn, "2026-10-20 20:00:00")

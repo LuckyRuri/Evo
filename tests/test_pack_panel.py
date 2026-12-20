@@ -599,7 +599,8 @@ def pending_modal_checks(out, folder):
         )
 
         html = client.get("/packs").text
-        out["开箱页渲染单卡核对弹窗与保留降级链接的入口"] = all(marker in html for marker in (
+        html_js = panel_scripts(html)
+        out["开箱页渲染单卡核对弹窗与保留降级链接的入口"] = all(marker in html_js for marker in (
             'id="pack-review-dialog"', "data-pack-review", 'data-pending-url="/packs/pending"',
             '"X-Evo-Token": token', 'name="expected_heirloom"', 'href="/packs?pending=1"',
             "确认这次", 'id="pack-review-bulk"',
@@ -923,7 +924,7 @@ def account_checks(out, folder):
         out["切换账号隔离记录、所有曾用名、箱型统计和保底，两号以上显示未归属横幅且绝不串入具体账号"] = (
             row_ids(html_a) == {a, named_a} and progress(html_a, 126) and "哥斯拉" not in
             html_a.split("箱型分类统计", 1)[1].split("开箱记录", 1)[0]
-            and "未归属开箱记录" in html_a and "return confirm(" in html_a
+            and "未归属开箱记录" in html_a and "data-confirm-submit=" in html_a
             and row_ids(unowned_page) == {unknown, unattributed}
             and row_ids(html_b) == {b, event_b} and progress(html_b, 11)
             and client.get(f"/packs/shot/{b}/qty").status_code == 404)
