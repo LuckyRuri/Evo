@@ -92,25 +92,7 @@
 
 {# 后台下载全体玩家的数据（POST /stats/everyone/refresh），好了只换掉这张卡片；没下载到时，正在下载的那句换成原因 #}
 {% macro radar_script() -%}
-<script>
-(() => {
-  const card = document.getElementById("radar-card");
-  if (!card || card.dataset.fetch !== "1") return;
-  const body = new FormData();
-  body.append("token", "{{ token }}");
-  const status = card.querySelector(".radar-status");
-  let reason = "Evo 的面板没有回应";
-  fetch("{{ url_for('refresh_everyone') }}", { method: "POST", body })
-    .then((reply) => reply.json())
-    .then(async (result) => {
-      if (!result.ok) { reason = result.error; throw new Error(reason); }
-      const html = await (await fetch(card.dataset.src)).text();
-      const fresh = new DOMParser().parseFromString(html, "text/html").getElementById("radar-card");
-      if (fresh) card.replaceWith(fresh);
-    })
-    .catch(() => {
-      if (status) status.textContent = `没下载到全体玩家的数据：${reason}。下次打开时再试`;
-    });
-})();
-</script>
+<script src="{{ url_for('static', filename='js/radar.js', v=asset_tag) }}"
+        data-token="{{ token }}"
+        data-refresh-url="{{ url_for('refresh_everyone') }}"></script>
 {%- endmacro %}

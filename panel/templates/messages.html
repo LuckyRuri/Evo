@@ -73,15 +73,6 @@
     </div>
   </form>
 </dialog>
-<script>
-  (function () {
-    var dlg = document.getElementById("msg-clear");
-    document.getElementById("msg-clear-open").addEventListener("click", function () {
-      dlg.showModal();
-      document.getElementById("h-msg-clear").focus();
-    });
-    dlg.querySelector("[data-close]").addEventListener("click", function () { dlg.close(); });
-  })();
-</script>
+<script src="{{ url_for('static', filename='js/messages.js', v=asset_tag) }}"></script>
 {% endif %}
 {% endblock %}

@@ -116,34 +116,8 @@
 {% endblock %}
 
 {% block scripts %}
-<script>
-// 刷新：下载一次汇总（POST /stats/everyone/refresh），好了重新打开页面；没下载到就写在按钮旁边。
-// 还没下载过、或者下载了 24 小时以上时，打开页面就自动下载一次（fetch_now）
-(() => {
-  const btn = document.getElementById("everyone-refresh");
-  if (!btn) return;
-  const status = document.getElementById("everyone-status");
-  const loading = document.getElementById("everyone-loading");
-  const say = (text) => { status.textContent = text; if (loading) loading.textContent = text; };
-  async function refresh() {
-    btn.disabled = true;
-    btn.setAttribute("aria-busy", "true");
-    say("正在下载…");
-    try {
-      const body = new FormData();
-      body.append("token", "{{ token }}");
-      const reply = await fetch("{{ url_for('refresh_everyone') }}", { method: "POST", body });
-      const result = await reply.json();
-      if (result.ok) { location.reload(); return; }
-      say(`没下载到：${result.error}。稍后点右上角的刷新再试`);
-    } catch (e) {
-      say("没下载到，稍后点右上角的刷新再试");
-    }
-    btn.disabled = false;
-    btn.removeAttribute("aria-busy");
-  }
-  btn.addEventListener("click", refresh);
-  {% if fetch_now %}refresh();{% endif %}
-})();
-</script>
+<script src="{{ url_for('static', filename='js/stats_all.js', v=asset_tag) }}"
+        data-token="{{ token }}"
+        data-refresh-url="{{ url_for('refresh_everyone') }}"
+        data-fetch-now="{{ '1' if fetch_now else '0' }}"></script>
 {% endblock %}

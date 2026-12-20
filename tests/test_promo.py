@@ -268,7 +268,8 @@ def telemetry_checks():
     out["跟使用情况一起发：有赞助位的那天多一项 promo，没有的那天不带"] = (
         days.get(yesterday, {}).get("promo") == {"acc_2612": [2, 1, 0, 0, 0]}
         and all("promo" not in d for k, d in days.items() if k != yesterday))
-    base = (ROOT / "panel" / "templates" / "base.html").read_text(encoding="utf-8")
+    from _bootstrap import panel_template
+    base = panel_template("base.html")
     out["页面脚本：展示看得见才算、点击、关掉都记，跟页面时长一起报"] = (
         "getClientRects().length" in base and "evoActivity.promo" in base and 'form.append("promo"' in base)
     telemetry.set_consent(False)

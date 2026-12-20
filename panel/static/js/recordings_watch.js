@@ -1,0 +1,908 @@
+// 录像播放页脚本（从 recordings_watch.html 及快速剪辑片段外置）
+(function () {
+  var scriptEl = document.currentScript;
+  if (scriptEl && scriptEl.dataset.group) {
+    // 记下看的是哪一局（整局和它的高光片段是同一张卡片）：回到列表时停在原来翻到的地方、滚到这一局（recordings.html）
+    try { sessionStorage.setItem("evo-rec-watched", scriptEl.dataset.group); } catch (e) {}
+  }
+
+  var video = document.getElementById("rec-video");
+  if (!video) return;
+
+  // 音量与静音记忆
+  (function () {
+    var audioKey = "evo-recording-audio";
+    var volume = 1, muted = false;
+    try {
+      var audio = JSON.parse(localStorage.getItem(audioKey));
+      if (audio && Number.isFinite(audio.volume) && audio.volume >= 0 && audio.volume <= 1) {
+        volume = audio.volume;
+        muted = audio.muted === true;
+      }
+    } catch (e) {}
+    video.volume = volume;
+    video.muted = muted;
+    video.addEventListener("volumechange", function () {
+      if (video.volume === volume && video.muted === muted) return;
+      volume = video.volume;
+      muted = video.muted;
+      try {
+        localStorage.setItem(audioKey, JSON.stringify({ volume: volume, muted: muted }));
+      } catch (e) {}
+    });
+  })();
+
+  var box = document.getElementById("rec-timeline");
+  var track = document.getElementById("rec-track");
+  var played = track.querySelector(".rec-played");
+  var head = track.querySelector(".rec-head-line");
+  var now = document.getElementById("rec-now");
+  var lead = parseFloat(box.dataset.lead) || 0;
+  var duration = parseFloat(box.dataset.duration) || 0;
+
+  function clock(s) {
+    s = Math.max(0, Math.floor(s));
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(sec).padStart(2, "0");
+  }
+  function length() { return isFinite(video.duration) && video.duration > 0 ? video.duration : duration; }
+  function jump(t, play) {
+    video.currentTime = Math.max(0, Math.min(t, length() - 0.1));
+    if (play) video.play().catch(function () {});
+  }
+  // 播放的位置：已放过的一段（scaleX，不改宽度，不重新排版）和竖线；拖的时候画手指着的位置，不画播放器的
+  var drag = null, scrubWant = null, onPaint = null;
+  function paintAt(t) {
+    var f = length() ? Math.max(0, Math.min(1, t / length())) : 0;
+    played.style.transform = "scaleX(" + f + ")";
+    head.style.left = (f * 100) + "%";
+    now.textContent = clock(t);
+    if (onPaint) onPaint(t);
+  }
+  function paint() { paintAt(scrubWant !== null ? scrubWant : video.currentTime); }
+  function scrubVideo(t) {
+    var clamped = Math.max(0, Math.min(t, Math.max(0, length() - 0.05)));
+    scrubWant = clamped;
+    paintAt(clamped);
+    if (!video.seeking) video.currentTime = clamped;
+  }
+  function endScrub() {
+    var finalT = scrubWant;
+    scrubWant = null;
+    if (finalT !== null && Math.abs(finalT - video.currentTime) > 0.05) video.currentTime = finalT;
+    if (finalT !== null) paintAt(finalT);
+  }
+  video.addEventListener("timeupdate", paint);
+  video.addEventListener("seeked", function () {
+    if (scrubWant !== null && Math.abs(scrubWant - video.currentTime) > 0.05) video.currentTime = scrubWant;
+    paint();
+  });
+  video.addEventListener("loadedmetadata", function () {
+    if (box.dataset.start) jump(parseFloat(box.dataset.start), false);
+    paint();
+  });
+  // 点事件（时间轴上的标记、下面的列表）：从它前几秒开始放
+  document.querySelectorAll(".rec-mark, .rec-event").forEach(function (b) {
+    b.addEventListener("click", function (e) {
+      e.stopPropagation();
+      jump(parseFloat(b.dataset.t) - lead, true);
+    });
+  });
+  // 点时间轴的空白处：跳到那里
+  function timeAt(x) {
+    var r = track.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (x - r.left) / r.width)) * length();
+  }
+  track.addEventListener("click", function (e) {
+    if (track.dataset.dragged) { delete track.dataset.dragged; return; }  // 刚拖完松手，不算点
+    jump(timeAt(e.clientX), !video.paused);
+  });
+  // 拖时间轴（2026-11-21 用户要的）：按住移动超过 4 像素才算拖（只点一下照旧是点：标记从事件前几秒放，空白处跳过去）。
+  // 拖的时候先暂停，竖线、"已放过"和中间的时间跟着手走，画面也跟着换（上一次跳完了才跳下一次，免得一直解码跟不上）；
+  // 松手跳到那里，原来在放就接着放。拖出时间轴外也照样跟着（按住时把指针"抓"在时间轴上）
+  track.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0 || !length()) return;
+    drag = { id: e.pointerId, x: e.clientX, t: timeAt(e.clientX), moved: false, playing: !video.paused };
+  });
+  track.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moved) {
+      if (Math.abs(e.clientX - drag.x) < 4) return;
+      drag.moved = true;
+      track.setPointerCapture(e.pointerId);
+      track.classList.add("dragging");
+      video.pause();
+    }
+    drag.t = timeAt(e.clientX);
+    scrubVideo(drag.t);
+  });
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    var done = drag;
+    drag = null;
+    if (!done.moved) return;
+    track.classList.remove("dragging");
+    track.dataset.dragged = "1";  // 松手后浏览器还会补一个 click，跳过它
+    setTimeout(function () { delete track.dataset.dragged; }, 0);
+    scrubWant = null;
+    jump(done.t, done.playing);
+    paintAt(done.t);
+  }
+  track.addEventListener("pointerup", endDrag);
+  track.addEventListener("pointercancel", endDrag);
+    // 快速剪辑（2026-11-26：独立剪辑轨拖拉选段 + 选中段局部放大微调条 + 画面实时联动）
+    (function () {
+      var panel = document.getElementById("rec-edit");
+      if (!panel) return;
+      var toggle = document.getElementById("rec-edit-toggle");
+      var laneWrap = document.getElementById("rec-lane-wrap"), lane = document.getElementById("rec-lane");
+      var laneHead = document.getElementById("rec-lane-head");
+      var list = document.getElementById("rec-edit-list"), empty = document.getElementById("rec-edit-empty");
+      var status = document.getElementById("rec-edit-status"), error = document.getElementById("rec-edit-error");
+      var total = document.getElementById("rec-edit-total");
+      var addBtn = document.getElementById("rec-edit-add"), suggestBtn = document.getElementById("rec-edit-suggest");
+      var inBtn = document.getElementById("rec-edit-in"), outBtn = document.getElementById("rec-edit-out");
+      var previewBtn = document.getElementById("rec-edit-preview"), clearBtn = document.getElementById("rec-edit-clear");
+      var exportBtn = document.getElementById("rec-edit-export");
+      // 局部放大微调条元素
+      var zoomBox = document.getElementById("rec-zoom"), zoomTrack = document.getElementById("rec-zoom-track");
+      var zoomKfs = document.getElementById("rec-zoom-kfs"), zoomEvs = document.getElementById("rec-zoom-evs");
+      var zoomSeg = document.getElementById("rec-zoom-seg"), zoomBody = document.getElementById("rec-zoom-body");
+      var handleStart = document.getElementById("rec-handle-start"), handleEnd = document.getElementById("rec-handle-end");
+      var tipStart = document.getElementById("rec-tip-start"), tipEnd = document.getElementById("rec-tip-end");
+      var zoomHead = document.getElementById("rec-zoom-head-line");
+      var zoomNo = document.getElementById("rec-zoom-no"), zoomLabel = document.getElementById("rec-zoom-label");
+      var zoomRange = document.getElementById("rec-zoom-range"), zoomLen = document.getElementById("rec-zoom-len");
+      var zoomSpan = document.getElementById("rec-zoom-span"), zoomLo = document.getElementById("rec-zoom-lo");
+      var zoomMid = document.getElementById("rec-zoom-mid"), zoomHi = document.getElementById("rec-zoom-hi");
+      var zoomInBtn = document.getElementById("rec-zoom-in"), zoomOutBtn = document.getElementById("rec-zoom-out");
+      var zoomPlayBtn = document.getElementById("rec-zoom-play");
+      var startPrevBtn = document.getElementById("rec-start-prev"), startNextBtn = document.getElementById("rec-start-next");
+      var endPrevBtn = document.getElementById("rec-end-prev"), endNextBtn = document.getElementById("rec-end-next");
+
+      var keys = JSON.parse(panel.dataset.keys || "[]"), suggested = JSON.parse(panel.dataset.suggested || "[]");
+      var maxPieces = parseInt(panel.dataset.max, 10) || 30, minLen = parseFloat(panel.dataset.min) || 0.5;
+      var store = "evo-edit:" + panel.dataset.v;
+      // 复用下方事件列表里已有的事件时刻、样式和图标 SVG（不重复画图标）
+      var events = Array.prototype.map.call(document.querySelectorAll(".rec-events .rec-event"), function (b) {
+        var css = Array.prototype.find.call(b.classList, function (c) { return c.indexOf("ev-") === 0; }) || "";
+        return { t: parseFloat(b.dataset.t) || 0, css: css, label: b.textContent.trim(), icon: b.querySelector(".ev-icon") };
+      });
+      var pieces = [], selected = null, preview = null, ours = false;
+      var view = { lo: 0, hi: 60, factor: 1 };
+      var activeDrag = null;  // 剪辑轨 / 放大条上的拖拽状态
+
+      function round3(x) { return Math.round(x * 1000) / 1000; }
+      function fine(s) {  // 2:01.5：剪的时候看到十分之一秒
+        s = Math.max(0, s);
+        var m = Math.floor(s / 60), rest = s - m * 60;
+        return m + ":" + (rest < 10 ? "0" : "") + rest.toFixed(1);
+      }
+      function snapFloor(t) {  // 前面最近的关键帧（和导出时 highlights.snap 一样）
+        if (!keys.length) return Math.max(0, Math.round(t * 10) / 10);
+        var lo = 0, hi = keys.length - 1, best = 0;
+        while (lo <= hi) { var mid = (lo + hi) >> 1; if (keys[mid] <= t + 1e-6) { best = keys[mid]; lo = mid + 1; } else hi = mid - 1; }
+        return best;
+      }
+      function snapNearest(t, maxVal) {  // 拖动起点时吸附到最近的关键帧（不超过 maxVal），保证所见即导出
+        var limit = Math.max(0, maxVal);
+        if (!keys.length) return Math.max(0, Math.min(limit, Math.round(t * 10) / 10));
+        var lo = 0, hi = keys.length - 1, idx = 0;
+        while (lo <= hi) { var mid = (lo + hi) >> 1; if (keys[mid] <= t) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+        var cand = keys[idx];
+        if (idx + 1 < keys.length && keys[idx + 1] <= limit + 1e-6 && Math.abs(keys[idx + 1] - t) < Math.abs(cand - t)) cand = keys[idx + 1];
+        if (cand > limit + 1e-6) return snapFloor(limit);
+        return cand;
+      }
+      function stepKey(cur, dir, maxVal) {  // 按关键帧向前 / 向后跳一格
+        var limit = Math.max(0, maxVal);
+        if (!keys.length) return Math.max(0, Math.min(limit, round3(cur + dir * 2)));
+        var i;
+        if (dir < 0) {
+          for (i = keys.length - 1; i >= 0; i--) if (keys[i] < cur - 1e-4) return keys[i];
+          return keys[0];
+        }
+        for (i = 0; i < keys.length; i++) if (keys[i] > cur + 1e-4 && keys[i] <= limit + 1e-6) return keys[i];
+        return cur;
+      }
+      function valid(p) { return Array.isArray(p) && p.length === 2 && isFinite(p[0]) && isFinite(p[1]) && p[1] - p[0] >= minLen && p[0] >= 0 && p[1] <= length() + 0.5; }
+      function keep() { try { sessionStorage.setItem(store, JSON.stringify(pieces)); } catch (e) {} }
+      function say(text) { status.textContent = text; }
+      function fail(text) { error.textContent = text; error.hidden = !text; }
+      function pct(t) { return (length() ? Math.max(0, Math.min(1, t / length())) * 100 : 0) + "%"; }
+      function fitView(p, keepFactor) {
+        var dur = length();
+        if (!dur || !p) { view = { lo: 0, hi: dur || 60, factor: 1 }; return; }
+        var f = keepFactor ? view.factor : 1;
+        var spanLen = p[1] - p[0];
+        var pad = Math.max(15, Math.min(60, spanLen * 0.8)) * f;
+        var lo = Math.max(0, p[0] - pad), hi = Math.min(dur, p[1] + pad);
+        if (hi - lo < Math.min(dur, 12)) {
+          var mid = (p[0] + p[1]) / 2, half = Math.min(dur, 12) / 2;
+          lo = Math.max(0, mid - half);
+          hi = Math.min(dur, lo + half * 2);
+          lo = Math.max(0, hi - half * 2);
+        }
+        view = { lo: lo, hi: hi, factor: f };
+      }
+      function maybeRefit(p) {
+        var dur = length(), span = view.hi - view.lo;
+        if (!dur || !p || span <= 0) return;
+        var nearLeft = p[0] < view.lo + span * 0.1 && view.lo > 0.1;
+        var nearRight = p[1] > view.hi - span * 0.1 && view.hi < dur - 0.1;
+        if (nearLeft || nearRight || p[0] < view.lo || p[1] > view.hi) fitView(p, true);
+      }
+      function paintPlayheads(t) {
+        if (panel.hidden) return;
+        laneHead.style.left = pct(t);
+        if (selected !== null && pieces[selected] && view.hi > view.lo) {
+          if (t >= view.lo && t <= view.hi) {
+            zoomHead.hidden = false;
+            zoomHead.style.left = ((t - view.lo) / (view.hi - view.lo) * 100) + "%";
+          } else {
+            zoomHead.hidden = true;
+          }
+        }
+      }
+      onPaint = paintPlayheads;
+
+      var ICONS = {
+        play: '<polygon points="6 4 20 12 6 20 6 4"></polygon>',
+        up: '<path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path>',
+        down: '<path d="M12 5v14"></path><path d="M19 12l-7 7-7-7"></path>',
+        del: '<path d="M18 6L6 18"></path><path d="M6 6l12 12"></path>'
+      };
+      function iconButton(act, label, disabled) {
+        return '<button type="button" class="rec-edit-icon" data-act="' + act + '" aria-label="' + label + '" title="' + label + '"' +
+          (disabled ? " disabled" : "") + '><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+          'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[act] + "</svg></button>";
+      }
+
+      function renderZoom() {
+        var p = selected !== null ? pieces[selected] : null;
+        if (panel.hidden || !p || !length()) { zoomBox.hidden = true; return; }
+        zoomBox.hidden = false;
+        if (view.hi <= view.lo) fitView(p, false);
+        var lo = view.lo, hi = view.hi, span = Math.max(0.1, hi - lo), dur = length();
+        var n = selected + 1;
+        zoomNo.textContent = String(n);
+        zoomLabel.textContent = "第 " + n + " 段";
+        zoomRange.textContent = fine(p[0]) + " – " + fine(p[1]);
+        zoomLen.textContent = (p[1] - p[0]).toFixed(1) + " 秒";
+        zoomSpan.textContent = span >= dur - 0.5 ? "整局" : Math.round(span) + " 秒";
+        zoomInBtn.disabled = span <= Math.max(12, (p[1] - p[0]) * 1.15);
+        zoomOutBtn.disabled = span >= dur - 0.5;
+        zoomPlayBtn.textContent = (preview && preview.single && preview.i === selected) ? "停止试看" : "试看这段";
+        zoomLo.textContent = fine(lo);
+        zoomMid.textContent = fine((lo + hi) / 2);
+        zoomHi.textContent = fine(hi);
+        // 关键帧刻度（窗口里不超过 180 个时画出来，拖动起点时一目了然）
+        zoomKfs.innerHTML = "";
+        if (keys.length) {
+          var visibleKfs = [];
+          for (var ki = 0; ki < keys.length; ki++) {
+            if (keys[ki] >= lo && keys[ki] <= hi) visibleKfs.push(keys[ki]);
+            if (visibleKfs.length > 180) break;
+          }
+          if (visibleKfs.length <= 180) {
+            var kfFrag = document.createDocumentFragment();
+            visibleKfs.forEach(function (kt) {
+              var tick = document.createElement("span");
+              tick.className = "rec-zoom-kf";
+              tick.style.left = ((kt - lo) / span * 100) + "%";
+              kfFrag.appendChild(tick);
+            });
+            zoomKfs.appendChild(kfFrag);
+          }
+        }
+        // 视野内的事件图标
+        zoomEvs.innerHTML = "";
+        var evFrag = document.createDocumentFragment();
+        events.forEach(function (ev) {
+          if (ev.t < lo || ev.t > hi) return;
+          var dot = document.createElement("span");
+          dot.className = "rec-zoom-ev " + ev.css;
+          dot.style.left = ((ev.t - lo) / span * 100) + "%";
+          dot.title = ev.label;
+          if (ev.icon) dot.appendChild(ev.icon.cloneNode(true));
+          evFrag.appendChild(dot);
+        });
+        zoomEvs.appendChild(evFrag);
+        // 选段条位置与把手无障碍属性
+        var leftPct = Math.max(0, Math.min(100, (p[0] - lo) / span * 100));
+        var rightPct = Math.max(0, Math.min(100, (p[1] - lo) / span * 100));
+        zoomSeg.style.left = leftPct + "%";
+        zoomSeg.style.width = Math.max(0.5, rightPct - leftPct) + "%";
+        tipStart.textContent = fine(p[0]);
+        tipEnd.textContent = fine(p[1]);
+        handleStart.setAttribute("aria-valuemin", "0");
+        handleStart.setAttribute("aria-valuemax", String(round3(Math.max(0, p[1] - minLen))));
+        handleStart.setAttribute("aria-valuenow", String(p[0]));
+        handleStart.setAttribute("aria-valuetext", "第 " + n + " 段起点 " + fine(p[0]));
+        handleEnd.setAttribute("aria-valuemin", String(round3(p[0] + minLen)));
+        handleEnd.setAttribute("aria-valuemax", String(round3(dur)));
+        handleEnd.setAttribute("aria-valuenow", String(p[1]));
+        handleEnd.setAttribute("aria-valuetext", "第 " + n + " 段终点 " + fine(p[1]));
+        startPrevBtn.disabled = p[0] <= 0.001;
+        startNextBtn.disabled = stepKey(p[0], 1, p[1] - minLen) <= p[0] + 1e-4;
+        endPrevBtn.disabled = p[1] - 0.1 <= p[0] + minLen;
+        endNextBtn.disabled = p[1] >= dur - 0.05;
+        paintPlayheads(scrubWant !== null ? scrubWant : video.currentTime);
+      }
+
+      function renderLane() {
+        laneWrap.hidden = panel.hidden;
+        if (panel.hidden) return;
+        lane.classList.toggle("has-pieces", pieces.length > 0);
+        lane.querySelectorAll(".rec-cut").forEach(function (n) { n.remove(); });
+        var frag = document.createDocumentFragment();
+        pieces.forEach(function (p, i) {
+          var el = document.createElement("div");
+          el.className = "rec-cut" + (selected === i ? " selected" : "") + (preview && preview.i === i ? " playing" : "");
+          el.dataset.i = String(i);
+          el.style.left = pct(p[0]);
+          el.style.width = "calc(" + pct(p[1]) + " - " + pct(p[0]) + ")";
+          el.title = "第 " + (i + 1) + " 段：" + fine(p[0]) + "–" + fine(p[1]) + "（点击选中，拖边缘调整）";
+          el.innerHTML = '<span class="rec-cut-no num">' + (i + 1) + "</span>" +
+            '<span class="rec-cut-edge start" data-edge="start" aria-hidden="true"></span>' +
+            '<span class="rec-cut-edge end" data-edge="end" aria-hidden="true"></span>';
+          frag.appendChild(el);
+        });
+        lane.insertBefore(frag, laneHead);
+        paintPlayheads(scrubWant !== null ? scrubWant : video.currentTime);
+      }
+
+      function renderList() {
+        list.innerHTML = pieces.map(function (p, i) {
+          var n = i + 1, range = fine(p[0]) + " – " + fine(p[1]);
+          var isSel = selected === i, isPlay = preview && preview.i === i;
+          return '<li class="rec-edit-piece' + (isSel ? " selected" : "") + (isPlay ? " playing" : "") + '" data-i="' + i + '"' +
+            (isSel ? ' aria-current="true"' : "") + ">" +
+            '<span class="rec-edit-no num" aria-hidden="true">' + n + "</span>" +
+            '<button type="button" class="rec-edit-range num" data-act="select" aria-label="选中第 ' + n + " 段，" + range + "，在微调条中编辑" + '">' + range + "</button>" +
+            '<span class="rec-edit-len num">' + (p[1] - p[0]).toFixed(1) + " 秒</span>" +
+            '<span class="rec-edit-row-actions">' + iconButton("play", "从第 " + n + " 段开始预览", false) +
+            iconButton("up", "第 " + n + " 段往前挪", i === 0) +
+            iconButton("down", "第 " + n + " 段往后挪", i === pieces.length - 1) + iconButton("del", "删掉第 " + n + " 段", false) + "</span></li>";
+        }).join("");
+        empty.hidden = pieces.length > 0;
+        var sum = pieces.reduce(function (a, p) { return a + p[1] - p[0]; }, 0);
+        total.textContent = pieces.length ? "共 " + pieces.length + " 段 · " + clock(sum) : "";
+        previewBtn.disabled = clearBtn.disabled = exportBtn.disabled = !pieces.length;
+        addBtn.disabled = pieces.length >= maxPieces;
+        if (suggestBtn) suggestBtn.disabled = pieces.length >= maxPieces;
+      }
+
+      function render() {
+        if (!pieces.length) selected = null;
+        else if (selected === null || selected >= pieces.length) selected = pieces.length - 1;
+        renderLane();
+        renderZoom();
+        renderList();
+      }
+      // 拖动中高频刷新：只更新几何位置和数字，不重建整张列表 DOM（避免卡顿与丢焦点）
+      function renderDuringDrag() {
+        var i = selected, p = i !== null ? pieces[i] : null;
+        if (!p) return;
+        var cut = lane.querySelector('.rec-cut[data-i="' + i + '"]');
+        if (cut) {
+          cut.style.left = pct(p[0]);
+          cut.style.width = "calc(" + pct(p[1]) + " - " + pct(p[0]) + ")";
+        }
+        var lo = view.lo, hi = view.hi, span = Math.max(0.1, hi - lo);
+        var leftPct = Math.max(0, Math.min(100, (p[0] - lo) / span * 100));
+        var rightPct = Math.max(0, Math.min(100, (p[1] - lo) / span * 100));
+        zoomSeg.style.left = leftPct + "%";
+        zoomSeg.style.width = Math.max(0.5, rightPct - leftPct) + "%";
+        zoomRange.textContent = fine(p[0]) + " – " + fine(p[1]);
+        zoomLen.textContent = (p[1] - p[0]).toFixed(1) + " 秒";
+        tipStart.textContent = fine(p[0]);
+        tipEnd.textContent = fine(p[1]);
+        var row = list.querySelector('li[data-i="' + i + '"]');
+        if (row) {
+          var rb = row.querySelector(".rec-edit-range"), lb = row.querySelector(".rec-edit-len");
+          if (rb) rb.textContent = fine(p[0]) + " – " + fine(p[1]);
+          if (lb) lb.textContent = (p[1] - p[0]).toFixed(1) + " 秒";
+        }
+        var sum = pieces.reduce(function (a, q) { return a + q[1] - q[0]; }, 0);
+        total.textContent = "共 " + pieces.length + " 段 · " + clock(sum);
+      }
+
+      function selectPiece(i, seek) {
+        if (i === null || !pieces[i]) { selected = null; render(); return; }
+        selected = i;
+        fitView(pieces[i], false);
+        render();
+        if (seek) { video.pause(); jump(pieces[i][0], false); }
+      }
+      function addPiece(start, end, msg) {
+        if (pieces.length >= maxPieces) { fail("最多 " + maxPieces + " 段"); return false; }
+        var dur = length();
+        var s = round3(snapFloor(Math.max(0, start)));
+        var e = round3(Math.min(dur || end, Math.max(s + minLen, end)));
+        if (e - s < minLen) { fail("每段至少 " + minLen + " 秒"); return false; }
+        pieces.push([s, e]);
+        selected = pieces.length - 1;
+        fitView(pieces[selected], false);
+        keep();
+        fail("");
+        if (msg) say(msg);
+        render();
+        return true;
+      }
+      function addAtPlayhead() {
+        stopPreview();
+        var dur = length();
+        if (!dur) return;
+        var t = video.currentTime;
+        var s = Math.max(0, t - 10), e = Math.min(dur, t + 10);
+        if (e - s < Math.min(dur, 12)) {
+          if (s <= 0.1) e = Math.min(dur, 20);
+          else s = Math.max(0, dur - 20);
+        }
+        if (addPiece(s, e)) {
+          var p = pieces[selected];
+          say("已添加第 " + pieces.length + " 段（" + fine(p[0]) + "–" + fine(p[1]) + "），拖动左右把手可微调");
+        }
+      }
+      function open(on) {
+        panel.hidden = !on;
+        laneWrap.hidden = !on;
+        toggle.setAttribute("aria-expanded", String(on));
+        toggle.classList.toggle("active", on);
+        if (!on) { stopPreview(); say(""); }
+        else if (pieces.length && selected === null) { selected = 0; fitView(pieces[0], false); }
+        render();
+      }
+      // 快捷键 I / O 及“设为当前”按钮：选中某段时直接把起点 / 终点拉到当前播放位置；还没有段时按 I 立即新建一段
+      function setInAtPlayhead() {
+        stopPreview();
+        fail("");
+        var t = video.currentTime, dur = length();
+        if (selected === null || !pieces[selected]) {
+          var end = Math.min(dur, Math.max(t + 15, t + minLen));
+          var start = end - t < minLen ? Math.max(0, end - minLen) : t;
+          if (addPiece(start, end)) {
+            var np = pieces[selected];
+            say("已按起点新建第 " + pieces.length + " 段（" + fine(np[0]) + "–" + fine(np[1]) + "），放到结束处按 O 或拖右把手");
+          }
+          return;
+        }
+        var p = pieces[selected], s = round3(snapFloor(t));
+        if (p[1] - s < minLen) { fail("起点要在终点前面（至少留 " + minLen + " 秒）"); return; }
+        p[0] = s;
+        maybeRefit(p);
+        keep();
+        say("第 " + (selected + 1) + " 段起点已调到 " + fine(s) + (t - s > 0.05 ? "（已吸附关键帧）" : ""));
+        render();
+      }
+      function setOutAtPlayhead() {
+        stopPreview();
+        fail("");
+        var t = video.currentTime;
+        if (selected === null || !pieces[selected]) { fail("先添加或选中一段，再设终点"); return; }
+        var p = pieces[selected], e = round3(Math.min(length(), t));
+        if (e - p[0] < minLen) { fail("终点要在起点后面（至少 " + minLen + " 秒）"); return; }
+        p[1] = e;
+        maybeRefit(p);
+        keep();
+        say("第 " + (selected + 1) + " 段终点已调到 " + fine(e));
+        render();
+      }
+
+      // 预览：single=true 只放这一段，single=false 从第 i 段起一段接一段放
+      function seekOurs(t) { ours = true; jump(t, true); }
+      function startPreview(i, single) {
+        if (!pieces[i]) return;
+        fail("");
+        selected = i;
+        fitView(pieces[i], false);
+        preview = { i: i, single: !!single };
+        say(single ? "正在试看第 " + (i + 1) + " 段" : "正在预览第 " + (i + 1) + " 段（共 " + pieces.length + " 段）");
+        seekOurs(pieces[i][0]);
+        render();
+      }
+      function stopPreview() {
+        if (!preview) return;
+        preview = null;
+        say("");
+        render();
+      }
+      video.addEventListener("seeked", function () { ours = false; });
+      video.addEventListener("timeupdate", function () {
+        if (!preview || ours) return;
+        var p = pieces[preview.i];
+        if (!p) { stopPreview(); return; }
+        if (video.currentTime >= p[1] - 0.03) {
+          if (!preview.single && preview.i + 1 < pieces.length) startPreview(preview.i + 1, false);
+          else { var wasSingle = preview.single; preview = null; video.pause(); say(wasSingle ? "试看完了" : "预览完了"); render(); }
+        }
+      });
+      video.addEventListener("pause", function () { if (preview && !ours && !video.ended) stopPreview(); });
+      track.addEventListener("pointerdown", stopPreview);
+      document.querySelectorAll(".rec-mark, .rec-event").forEach(function (b) { b.addEventListener("click", stopPreview); });
+      // ---- 剪辑轨拖拽（空白处拉框选段 / 选中段拖两头或平移） ----
+      function laneTimeAt(x) {
+        var r = lane.getBoundingClientRect();
+        return Math.max(0, Math.min(1, (x - r.left) / r.width)) * length();
+      }
+      lane.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0 || !length()) return;
+        stopPreview();
+        fail("");
+        var edgeEl = e.target.closest(".rec-cut-edge");
+        var cutEl = e.target.closest(".rec-cut");
+        var t0 = laneTimeAt(e.clientX);
+        if (edgeEl && cutEl) {
+          var idx = parseInt(cutEl.dataset.i, 10);
+          if (selected !== idx) { selected = idx; fitView(pieces[idx], false); render(); }
+          video.pause();
+          lane.setPointerCapture(e.pointerId);
+          activeDrag = { where: "lane", mode: edgeEl.dataset.edge, id: e.pointerId, i: idx, x: e.clientX, t0: t0, orig: pieces[idx].slice(), moved: true };
+          return;
+        }
+        if (cutEl) {
+          var ci = parseInt(cutEl.dataset.i, 10);
+          lane.setPointerCapture(e.pointerId);
+          activeDrag = { where: "lane", mode: "move", id: e.pointerId, i: ci, x: e.clientX, t0: t0, orig: pieces[ci].slice(), moved: false };
+          return;
+        }
+        // 空白处：按住拖拉创建新段
+        lane.setPointerCapture(e.pointerId);
+        activeDrag = { where: "lane", mode: "draw", id: e.pointerId, x: e.clientX, t0: t0, t1: t0, moved: false, draft: null };
+      });
+      lane.addEventListener("pointermove", function (e) {
+        if (!activeDrag || activeDrag.where !== "lane" || e.pointerId !== activeDrag.id) return;
+        var t = laneTimeAt(e.clientX), dur = length();
+        if (activeDrag.mode === "draw") {
+          if (!activeDrag.moved) {
+            if (Math.abs(e.clientX - activeDrag.x) < 6) return;
+            activeDrag.moved = true;
+            video.pause();
+            var d = document.createElement("span");
+            d.className = "rec-lane-draft";
+            lane.insertBefore(d, laneHead);
+            activeDrag.draft = d;
+          }
+          activeDrag.t1 = t;
+          var a = Math.min(activeDrag.t0, t), b = Math.max(activeDrag.t0, t);
+          activeDrag.draft.style.left = pct(a);
+          activeDrag.draft.style.width = "calc(" + pct(b) + " - " + pct(a) + ")";
+          say("正在选段：" + fine(a) + " – " + fine(b) + "（" + (b - a).toFixed(1) + " 秒）");
+          scrubVideo(t);
+          return;
+        }
+        var p = pieces[activeDrag.i];
+        if (!p) return;
+        if (activeDrag.mode === "move" && !activeDrag.moved) {
+          if (Math.abs(e.clientX - activeDrag.x) < 5) return;
+          activeDrag.moved = true;
+          if (selected !== activeDrag.i) { selected = activeDrag.i; fitView(p, false); render(); }
+          video.pause();
+        }
+        if (activeDrag.mode === "start") {
+          p[0] = round3(snapNearest(t, p[1] - minLen));
+          scrubVideo(p[0]);
+        } else if (activeDrag.mode === "end") {
+          p[1] = round3(Math.max(p[0] + minLen, Math.min(dur, t)));
+          scrubVideo(p[1]);
+        } else if (activeDrag.mode === "move") {
+          var len = activeDrag.orig[1] - activeDrag.orig[0];
+          var wantS = Math.max(0, Math.min(dur - len, activeDrag.orig[0] + (t - activeDrag.t0)));
+          p[0] = round3(snapNearest(wantS, Math.max(0, dur - minLen)));
+          p[1] = round3(Math.min(dur, p[0] + len));
+          scrubVideo(p[0]);
+        }
+        renderDuringDrag();
+      });
+      function endLaneDrag(e) {
+        if (!activeDrag || activeDrag.where !== "lane" || e.pointerId !== activeDrag.id) return;
+        var done = activeDrag;
+        activeDrag = null;
+        if (done.draft) done.draft.remove();
+        if (done.mode === "draw") {
+          endScrub();
+          if (!done.moved) { jump(done.t0, !video.paused); return; }
+          var a = Math.min(done.t0, done.t1), b = Math.max(done.t0, done.t1);
+          if (b - a < minLen) { say(""); fail("拖出的片段太短（至少 " + minLen + " 秒）"); return; }
+          if (addPiece(a, b)) {
+            var p = pieces[selected];
+            say("已添加第 " + pieces.length + " 段（" + fine(p[0]) + "–" + fine(p[1]) + "）");
+          }
+          return;
+        }
+        if (done.mode === "move" && !done.moved) { selectPiece(done.i, true); return; }
+        endScrub();
+        var cur = pieces[done.i];
+        if (cur) maybeRefit(cur);
+        keep();
+        render();
+      }
+      lane.addEventListener("pointerup", endLaneDrag);
+      lane.addEventListener("pointercancel", endLaneDrag);
+
+      // ---- 局部放大微调条拖拽（左右把手 + 平移整段 + 点击空白定位） ----
+      function zoomTimeAt(x) {
+        var r = zoomTrack.getBoundingClientRect();
+        return view.lo + Math.max(0, Math.min(1, (x - r.left) / r.width)) * (view.hi - view.lo);
+      }
+      function startZoomDrag(mode, el, e) {
+        if (e.button !== 0 || selected === null || !pieces[selected] || !length()) return;
+        e.stopPropagation();
+        stopPreview();
+        fail("");
+        el.setPointerCapture(e.pointerId);
+        activeDrag = {
+          where: "zoom", mode: mode, id: e.pointerId, el: el, x: e.clientX,
+          t0: zoomTimeAt(e.clientX), orig: pieces[selected].slice(), moved: mode !== "move"
+        };
+        if (mode !== "move") {
+          video.pause();
+          el.classList.add("active");
+          zoomSeg.classList.add("dragging");
+          scrubVideo(pieces[selected][mode === "start" ? 0 : 1]);
+        }
+      }
+      handleStart.addEventListener("pointerdown", function (e) { startZoomDrag("start", handleStart, e); });
+      handleEnd.addEventListener("pointerdown", function (e) { startZoomDrag("end", handleEnd, e); });
+      zoomBody.addEventListener("pointerdown", function (e) { startZoomDrag("move", zoomBody, e); });
+
+      function moveZoomDrag(e) {
+        if (!activeDrag || activeDrag.where !== "zoom" || e.pointerId !== activeDrag.id) return;
+        var p = selected !== null ? pieces[selected] : null;
+        if (!p) return;
+        var t = zoomTimeAt(e.clientX), dur = length();
+        if (activeDrag.mode === "move" && !activeDrag.moved) {
+          if (Math.abs(e.clientX - activeDrag.x) < 4) return;
+          activeDrag.moved = true;
+          video.pause();
+          zoomSeg.classList.add("dragging", "moving");
+        }
+        if (activeDrag.mode === "start") {
+          p[0] = round3(snapNearest(t, p[1] - minLen));
+          scrubVideo(p[0]);
+        } else if (activeDrag.mode === "end") {
+          p[1] = round3(Math.max(p[0] + minLen, Math.min(dur, Math.round(t * 10) / 10)));
+          scrubVideo(p[1]);
+        } else if (activeDrag.mode === "move") {
+          var len = activeDrag.orig[1] - activeDrag.orig[0];
+          var wantS = Math.max(0, Math.min(dur - len, activeDrag.orig[0] + (t - activeDrag.t0)));
+          p[0] = round3(snapNearest(wantS, Math.max(0, dur - minLen)));
+          p[1] = round3(Math.min(dur, p[0] + len));
+          scrubVideo(p[0]);
+        }
+        renderDuringDrag();
+      }
+      function endZoomDrag(e) {
+        if (!activeDrag || activeDrag.where !== "zoom" || e.pointerId !== activeDrag.id) return;
+        var done = activeDrag;
+        activeDrag = null;
+        done.el.classList.remove("active");
+        zoomSeg.classList.remove("dragging", "moving");
+        if (done.mode === "move" && !done.moved) { jump(done.t0, !video.paused); return; }
+        endScrub();
+        var p = selected !== null ? pieces[selected] : null;
+        if (p) maybeRefit(p);
+        keep();
+        render();
+      }
+      [handleStart, handleEnd, zoomBody].forEach(function (el) {
+        el.addEventListener("pointermove", moveZoomDrag);
+        el.addEventListener("pointerup", endZoomDrag);
+        el.addEventListener("pointercancel", endZoomDrag);
+      });
+      // 点击放大条空白处：把视频跳到那里，方便听声音 / 看前后画面
+      zoomTrack.addEventListener("click", function (e) {
+        if (e.target.closest(".rec-handle, .rec-zoom-body")) return;
+        stopPreview();
+        jump(zoomTimeAt(e.clientX), !video.paused);
+      });
+      // 把手键盘微调（WCAG 2.2 AA）
+      function handleKeyNudge(which, e) {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        var p = selected !== null ? pieces[selected] : null;
+        if (!p) return;
+        e.preventDefault();
+        stopPreview();
+        var dir = e.key === "ArrowLeft" ? -1 : 1, big = e.shiftKey;
+        if (which === "start") {
+          p[0] = round3(big ? snapNearest(p[0] + dir * 5, p[1] - minLen) : stepKey(p[0], dir, p[1] - minLen));
+          video.pause();
+          jump(p[0], false);
+        } else {
+          p[1] = round3(Math.max(p[0] + minLen, Math.min(length(), p[1] + dir * (big ? 5 : 0.5))));
+          video.pause();
+          jump(p[1], false);
+        }
+        maybeRefit(p);
+        keep();
+        render();
+      }
+      handleStart.addEventListener("keydown", function (e) { handleKeyNudge("start", e); });
+      handleEnd.addEventListener("keydown", function (e) { handleKeyNudge("end", e); });
+
+      // 视野放大 / 缩小 & 试看 & 单点微调按钮
+      zoomInBtn.addEventListener("click", function () {
+        if (selected === null || !pieces[selected]) return;
+        view.factor = Math.max(0.25, view.factor * 0.5);
+        fitView(pieces[selected], true);
+        renderZoom();
+      });
+      zoomOutBtn.addEventListener("click", function () {
+        if (selected === null || !pieces[selected]) return;
+        view.factor = Math.min(16, view.factor * 2);
+        fitView(pieces[selected], true);
+        renderZoom();
+      });
+      zoomPlayBtn.addEventListener("click", function () {
+        if (selected === null || !pieces[selected]) return;
+        if (preview && preview.single && preview.i === selected) { stopPreview(); video.pause(); }
+        else startPreview(selected, true);
+      });
+      function nudgeStart(dir) {
+        var p = selected !== null ? pieces[selected] : null;
+        if (!p) return;
+        stopPreview();
+        p[0] = round3(stepKey(p[0], dir, p[1] - minLen));
+        video.pause();
+        jump(p[0], false);
+        maybeRefit(p);
+        keep();
+        render();
+      }
+      function nudgeEnd(delta) {
+        var p = selected !== null ? pieces[selected] : null;
+        if (!p) return;
+        stopPreview();
+        p[1] = round3(Math.max(p[0] + minLen, Math.min(length(), p[1] + delta)));
+        video.pause();
+        jump(p[1], false);
+        maybeRefit(p);
+        keep();
+        render();
+      }
+      startPrevBtn.addEventListener("click", function () { nudgeStart(-1); });
+      startNextBtn.addEventListener("click", function () { nudgeStart(1); });
+      endPrevBtn.addEventListener("click", function () { nudgeEnd(-1); });
+      endNextBtn.addEventListener("click", function () { nudgeEnd(1); });
+
+      toggle.hidden = false;
+      toggle.addEventListener("click", function () {
+        var opening = panel.hidden;
+        open(opening);
+        if (opening) {
+          var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          panel.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+        }
+      });
+      addBtn.addEventListener("click", addAtPlayhead);
+      inBtn.addEventListener("click", setInAtPlayhead);
+      outBtn.addEventListener("click", setOutAtPlayhead);
+      // 键盘：剪辑开着时 I = 起点、O = 终点（在输入框里、按着 Ctrl / Alt 时不算）
+      document.addEventListener("keydown", function (e) {
+        if (panel.hidden || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+        var tag = (e.target.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable) return;
+        if (e.key === "i" || e.key === "I") { e.preventDefault(); setInAtPlayhead(); }
+        else if (e.key === "o" || e.key === "O") { e.preventDefault(); setOutAtPlayhead(); }
+      });
+      list.addEventListener("click", function (e) {
+        var rowEl = e.target.closest("li");
+        if (!rowEl) return;
+        var i = parseInt(rowEl.dataset.i, 10);
+        var b = e.target.closest("button");
+        var act = b ? b.dataset.act : "select";
+        if (act === "select") { stopPreview(); selectPiece(i, true); return; }
+        if (act === "play") { startPreview(i, false); return; }
+        stopPreview();
+        var focusAct = act;
+        if (act === "up" && i > 0) {
+          pieces.splice(i - 1, 0, pieces.splice(i, 1)[0]);
+          if (selected === i) selected = i - 1;
+          else if (selected === i - 1) selected = i;
+          i -= 1;
+        } else if (act === "down" && i < pieces.length - 1) {
+          pieces.splice(i + 1, 0, pieces.splice(i, 1)[0]);
+          if (selected === i) selected = i + 1;
+          else if (selected === i + 1) selected = i;
+          i += 1;
+        } else if (act === "del") {
+          pieces.splice(i, 1);
+          if (!pieces.length) selected = null;
+          else if (selected === i) { selected = Math.min(i, pieces.length - 1); fitView(pieces[selected], false); }
+          else if (selected !== null && selected > i) selected -= 1;
+          i = Math.min(i, pieces.length - 1);
+          focusAct = "del";
+        }
+        keep();
+        render();
+        // 挪完、删完焦点留在同一个按钮上（读屏、键盘接着操作）；挪到头了那个按钮变灰，焦点放到这一行的范围按钮上
+        var row = list.querySelector('li[data-i="' + i + '"]');
+        var next = row && (row.querySelector('[data-act="' + focusAct + '"]:not([disabled])') || row.querySelector('[data-act="select"]'));
+        if (next) next.focus(); else addBtn.focus();
+      });
+      if (suggestBtn) suggestBtn.addEventListener("click", function () {
+        stopPreview();
+        fail("");
+        var added = 0, firstNew = null;
+        suggested.forEach(function (p) {
+          var dup = pieces.some(function (q) { return Math.abs(q[0] - p[0]) < 0.01 && Math.abs(q[1] - p[1]) < 0.01; });
+          if (!dup && pieces.length < maxPieces) {
+            pieces.push([round3(snapFloor(p[0])), round3(p[1])]);
+            if (firstNew === null) firstNew = pieces.length - 1;
+            added += 1;
+          }
+        });
+        if (firstNew !== null) { selected = firstNew; fitView(pieces[selected], false); }
+        say(added ? "加了 " + added + " 段高光，点击任意一段拖动左右把手即可微调" : "这局的高光都在列表里了");
+        keep();
+        render();
+      });
+      previewBtn.addEventListener("click", function () { startPreview(0, false); });
+      clearBtn.addEventListener("click", function () {
+        if (pieces.length > 1 && !confirm("清空挑好的 " + pieces.length + " 段吗？")) return;
+        stopPreview();
+        pieces = [];
+        selected = null;
+        say("");
+        fail("");
+        keep();
+        render();
+      });
+      exportBtn.addEventListener("click", function () {
+        stopPreview();
+        fail("");
+        exportBtn.disabled = true;
+        exportBtn.textContent = "正在导出…";
+        panel.setAttribute("aria-busy", "true");
+        var body = new FormData();
+        body.append("token", panel.dataset.token);
+        body.append("v", panel.dataset.v);
+        body.append("pieces", JSON.stringify(pieces));
+        fetch(panel.dataset.action, { method: "POST", body: body, headers: { "X-Evo-Fetch": "1" } })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (data.ok) {
+              try { sessionStorage.removeItem(store); } catch (e) {}
+              location.href = data.url;
+              return;
+            }
+            throw new Error(data.error || "没剪成");
+          })
+          .catch(function (err) {
+            fail(err && err.message && err.message !== "Failed to fetch" ? err.message : "没剪成：Evo 没有回应，再试一次");
+            exportBtn.disabled = false;
+            exportBtn.textContent = "导出";
+            panel.removeAttribute("aria-busy");
+          });
+      });
+      video.addEventListener("loadedmetadata", function () {
+        if (selected !== null && pieces[selected]) fitView(pieces[selected], true);
+        render();
+      });
+      // 刷新页面、导出没成：挑好的几段还在（sessionStorage，只在这个窗口里）
+      try { pieces = (JSON.parse(sessionStorage.getItem(store) || "[]") || []).filter(valid).slice(0, maxPieces); } catch (e) { pieces = []; }
+      if (pieces.length) { selected = 0; fitView(pieces[0], false); open(true); } else render();
+    })();
+  // 保存高光：要几秒（整局里找关键帧、一段一段地切），按钮先变成"正在保存…"，不让再点
+  var save = document.getElementById("rec-save-clips");
+  if (save) save.addEventListener("submit", function () {
+    var b = save.querySelector("button");
+    b.disabled = true;
+    b.textContent = "正在保存…";
+    save.setAttribute("aria-busy", "true");
+  });
+  function releaseVideo() {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+  // 此处有意为之 面板动态页已设 no-store 禁用 BFCache 离开时直接释放解码缓冲无需恢复
+  window.addEventListener("pagehide", releaseVideo);
+  // 删除：先确认；删之前先让播放器放开文件（正在播放的文件 Windows 删不掉）
+  var del = document.getElementById("rec-delete");
+  del.addEventListener("submit", function (e) {
+    if (!confirm(del.dataset.confirm)) { e.preventDefault(); return; }
+    releaseVideo();
+  });
+})();

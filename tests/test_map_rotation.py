@@ -22,7 +22,7 @@ import threading
 import time
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
-from _bootstrap import track_inflight_waiters
+from _bootstrap import panel_scripts, track_inflight_waiters
 
 import app_settings
 import map_rotation
@@ -424,7 +424,7 @@ def schedule_checks(out, client, overview, refresh):
     out["每一块写地图名和起止时间（读屏能读到），按地图上色"] = (
         re.search(r'<li class="sched-blk c\d[^"]*" style="top: [\d.]+px; height: [\d.]+px"[^>]*><b>风暴点</b> '
                   r'<span class="num">\d\d:\d\d–\d\d:\d\d</span></li>', html) is not None)
-    page = overview()
+    page = panel_scripts(overview())
     out["开着弹窗时卡片不重画；\"现在\"那条线、正在打的由页面上的脚本按电脑的时间更新"] = (
         '!document.querySelector("#maps-sched[open]")' in page and "function schedUpdate" in page)
     saved = map_rotation.cached()

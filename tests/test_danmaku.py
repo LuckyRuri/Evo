@@ -176,17 +176,19 @@ def main():
     out["Twitch 的弹幕：面板把聊天服务器的地址和小写的登录名交给页面（不用联网，房间号存成小写）"] = (
         twitch_info == {"ok": True, "platform": "twitch", "url": live_status.PLATFORMS["twitch"]["danmaku_url"],
                         "room": "imperialhal__"})
+    from _bootstrap import panel_scripts
+    page_js = panel_scripts(page)
     out["页面上有弹幕的开关和连斗鱼、B站的脚本：弹幕只当纯文字显示，那一层不挡点击、不让读屏软件念；B站用游客身份、要 zlib 不要 brotli"] = (
-        "watch-danmaku-btn" in page and "function douyuPacket(text)" in page and "type@=joingroup/rid@=" in page
-        and "function biliPacket(op, text)" in page and "uid: 0, roomid: found.room, protover: 2" in page
-        and 'new DecompressionStream("deflate")' in page
-        and 'el("span", "watch-danmaku-item", String(text).slice(0, 60))' in page and 'layer.setAttribute("aria-hidden", "true")' in page)
+        "watch-danmaku-btn" in page_js and "function douyuPacket(text)" in page_js and "type@=joingroup/rid@=" in page_js
+        and "function biliPacket(op, text)" in page_js and "uid: 0, roomid: found.room, protover: 2" in page_js
+        and 'new DecompressionStream("deflate")' in page_js
+        and 'el("span", "watch-danmaku-item", String(text).slice(0, 60))' in page_js and 'layer.setAttribute("aria-hidden", "true")' in page_js)
     out["弹幕设置：不透明度、字号、速度、显示区域四个滑杆和\"恢复默认\"，记在这台电脑上；新弹幕的字号、行数、速度照设置算"] = (
-        all(f'key: "{key}", label: "{label}"' in page for key, label in
+        all(f'key: "{key}", label: "{label}"' in page_js for key, label in
             (("opacity", "不透明度"), ("size", "字号"), ("speed", "速度"), ("area", "显示区域")))
-        and 'save("evo-watch-dm-" + f.key, String(dm[f.key]))' in page and '"watch-dm-reset", "恢复默认"' in page
-        and 'control("弹幕设置", "sliders")' in page and "layer.style.opacity = String(dm.opacity / 100)" in page
-        and "* dm.size / 100))" in page and "DM_AREAS[dm.area - 1] / 100" in page and "duration = DM_SPEEDS[dm.speed - 1]" in page)
+        and 'save("evo-watch-dm-" + f.key, String(dm[f.key]))' in page_js and '"watch-dm-reset", "恢复默认"' in page_js
+        and 'control("弹幕设置", "sliders")' in page_js and "layer.style.opacity = String(dm.opacity / 100)" in page_js
+        and "* dm.size / 100))" in page_js and "DM_AREAS[dm.area - 1] / 100" in page_js and "duration = DM_SPEEDS[dm.speed - 1]" in page_js)
     real_info = danmaku.info
     danmaku.info = lambda platform, room, get=None: {"platform": platform, "url": "wss://example.invalid:1", "room": "1234567"}
     try:

@@ -52,7 +52,7 @@ from unittest import mock
 from urllib.parse import unquote, urlencode
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
-from _bootstrap import panel_css
+from _bootstrap import panel_css, panel_scripts
 
 import app_settings
 import panel_app
@@ -1148,10 +1148,11 @@ def right_click_checks(client, token, base):
             and f'data-group="{html.escape(gid)}"' in raw and f'data-file="{full.name}"' in raw
             and f'data-size="{panel_recordings.size_text(clip.stat().st_size + full.stat().st_size)}"' in raw
             and 'data-bytes="' in raw and 'data-clips="1"' in raw and 'data-edits="0"' in raw)
+        raw_js = panel_scripts(raw)
         out["右键菜单：\"删除这个录像\"是按钮（role=menuitem，带 aria-label）；Esc、点别处、滚动、改窗口大小都关掉"] = (
             bool(menu) and 'role="menuitem"' in menu[0] and 'aria-label="删除这个录像"' in menu[0]
-            and 'e.key === "Escape"' in raw and 'addEventListener("contextmenu"' in raw
-            and '"scroll"' in raw and '"resize"' in raw)
+            and 'e.key === "Escape"' in raw_js and 'addEventListener("contextmenu"' in raw_js
+            and '"scroll"' in raw_js and '"resize"' in raw_js)
         out["右键菜单：\"打开文件所在位置\"走 recordings.show，带着这张卡片的视频 id；卡片右上角\"…\"打开同一个菜单"] = (
             bool(menu) and 'data-act="show"' in menu[0] and "打开文件所在位置" in menu[0]
             and f'data-video="{html.escape(gid)}"' in raw
@@ -1162,9 +1163,9 @@ def right_click_checks(client, token, base):
             and 'action="/recordings/delete-many"' in raw
             and "会从电脑上删掉，不能恢复" in raw and 'name="g"' in raw)
         out["删完刷新列表停在原来的滚动位置：提交前记下这一页的网址，回来还是这一页才用记下的位置"] = (
-            'sessionStorage.setItem("evo-rec-keep", location.pathname + location.search)' in raw
-            and 'sessionStorage.getItem("evo-rec-keep") === location.pathname + location.search' in raw
-            and "if (keep) { scroller.scrollTop = top; return; }" in raw)
+            'sessionStorage.setItem("evo-rec-keep", location.pathname + location.search)' in raw_js
+            and 'sessionStorage.getItem("evo-rec-keep") === location.pathname + location.search' in raw_js
+            and "if (keep) { scroller.scrollTop = top; return; }" in raw_js)
         client.post("/recordings/delete-many", data={"g": gid})
         out["右键删除：没有口令不让删"] = full.exists() and clip.exists()
         r = client.post("/recordings/delete-many", data={"g": gid, "token": token})
@@ -1767,10 +1768,13 @@ def keep_settings_checks(client, token):
     full_settings_html = client.get("/settings").get_data(as_text=True)
     box = section(full_settings_html)
     wins_form = (re.findall(r'<form[^>]*id="rec-keep-form".*?</form>', box, re.S) or [""])[0]
-    scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", full_settings_html, re.S)
-    js_ok = True
-    if shutil.which("node") and scripts:
-        for i, body in enumerate(scripts):
+    full_settings_js = panel_scripts(full_settings_html, client)
+    inline_scripts = re.findall(r'<script(?![^>]*\bsrc=)(?![^>]*type="application/json")[^>]*>(.*?)</script>', full_settings_html, re.S)
+    ext_srcs = sorted(set(re.findall(r'<script\b[^>]*\bsrc="(/static/(?:js/)?[^"?]+\.js)(?:\?[^"]*)?"', full_settings_html)))
+    js_ok = not inline_scripts
+    if js_ok and shutil.which("node") and ext_srcs:
+        for src in ext_srcs:
+            body = client.get(src).get_data(as_text=True)
             res = subprocess.run(["node", "--check", "-"], input=body, text=True, encoding="utf-8",
                                  capture_output=True, timeout=10)
             if res.returncode != 0:
@@ -1784,8 +1788,8 @@ def keep_settings_checks(client, token):
         and '<option value="wins" selected>只保留吃鸡局</option>' in wins_form
         and re.search(r'id="rec-keep-options"[^>]*hidden', wins_form) is not None
         and "吃鸡（冠军）" in wins_data.get("text", "")
-        and "function syncRules(" in full_settings_html
-        and "syncRules(res.data.rules)" in full_settings_html
+        and "function syncRules(" in full_settings_js
+        and "syncRules(res.data.rules)" in full_settings_js
         and js_ok)
     back = client.post("/settings/recording/keep", data={"keep_mode": "all", "min_kills": "3", "token": token},
                        headers={"X-Evo-Fetch": "1"})
@@ -1959,15 +1963,16 @@ def settings_checks(client, token, base):
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
         on_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', box, re.S) or [""])[0]
         css_raw = panel_css()
+        evo_off_js = panel_scripts(evo_off_page)
         out[f"录下每一局开关忙碌态：evo 关→开标检测中、开→关标关闭中（三个字，和已开启、已关闭一样宽），圆点内嵌隐藏 <progress> 不走 data-busy，脚本跳过抢先翻状态、提交时换开关旁边的字且监听 pageshow 换回来"] = (
             'data-switch-busy="检测中"' in evo_toggle_form and 'data-busy=' not in evo_toggle_form
             and '<span class="switch-knob"><progress class="switch-spinner" aria-hidden="true" hidden></progress></span>' in evo_toggle_form
             and 'data-switch-live' in evo_toggle_form
             and 'data-switch-busy="关闭中"' in on_toggle_form
-            and 'state.textContent = form.dataset.switchBusy;' in evo_off_page
-            and 'state.textContent = btn.dataset.stateText;' in evo_off_page
-            and 'if (sw.hasAttribute("data-switch-busy")) return;' in evo_off_page
-            and 'addEventListener("pageshow"' in evo_off_page
+            and 'state.textContent = form.dataset.switchBusy;' in evo_off_js
+            and 'state.textContent = btn.dataset.stateText;' in evo_off_js
+            and 'if (sw.hasAttribute("data-switch-busy")) return;' in evo_off_js
+            and 'addEventListener("pageshow"' in evo_off_js
             and '.switch[disabled]:not([aria-busy="true"])' in css_raw
             and 'forced-colors: active' in css_raw)
         check = app_settings.get(panel_recordings.CHECK_KEY) or {}
@@ -2492,12 +2497,15 @@ def checks(extra=None):
     out["对上的战绩：名次、击杀、伤害，点了去战绩页展开那一局"] = (
         f'href="/matches?open={linked}"' in raw and "在战绩里看" in raw)
     out["删除要先确认（写着文件名、多大、不能恢复）"] = "data-confirm" in raw and new.name in raw and "不能恢复" in raw
-    watched = re.findall(r'sessionStorage\.setItem\("evo-rec-watched", ("[^"]*")\)', raw)
+    watched = re.findall(r'recordings_watch\.js[^>]*data-group="([^"]*)"', raw)
     listed = client.get("/recordings").get_data(as_text=True)
+    listed_js = panel_scripts(listed)
     out["从播放页回录像列表停在原来的地方（2026-12-04）：播放页记下这一局的 id，列表每张卡片带着 id、刚从播放页回来时滚回原位置"] = (
-        len(watched) == 1 and json.loads(watched[0]) == rid and f'<li data-group="{html.escape(rid)}">' in listed
-        and 'sessionStorage.getItem("evo-rec-watched")' in listed and '"evo-rec-top"' in listed
-        and '"/recordings/watch?"' in listed)
+        len(watched) == 1 and html.unescape(watched[0]) == rid
+        and 'sessionStorage.setItem("evo-rec-watched"' in panel_scripts(raw)
+        and f'<li data-group="{html.escape(rid)}">' in listed
+        and 'sessionStorage.getItem("evo-rec-watched")' in listed_js and '"evo-rec-top"' in listed_js
+        and '"/recordings/watch?"' in listed_js)
 
     # 挨得很近的事件合成一个标记（11-21 那局：6:21.8 倒地、6:22.1 助攻击倒；2:50.3 击杀、2:50.6 助攻）
     close = make_recording(base, NOW - timedelta(minutes=50), "挨得近", 617, events=[
@@ -2543,9 +2551,10 @@ def checks(extra=None):
     out[f"黑屏的录像：列表卡片缩略图上标'黑屏'（{len(black_cards)} 张），读屏也念'画面是黑的'；有画面的不标"] = (
         len(black_cards) == 2 and all('<span class="rec-tag">黑屏</span>' in c and "，画面是黑的" in c for c in black_cards)
         and "rec-black-note" not in plain and ">黑屏<" not in plain)
+    plain_js = panel_scripts(plain)
     out["录像播放页：离开页面时通过 pagehide 释放 video 解码缓冲"] = (
-        'window.addEventListener("pagehide", releaseVideo)' in plain
-        and 'video.removeAttribute("src")' in plain)
+        'window.addEventListener("pagehide", releaseVideo)' in plain_js
+        and 'video.removeAttribute("src")' in plain_js)
     out[f"黑屏的播放页：标题旁标'黑屏'，播放器上面一条说明（播放器用 aria-describedby 指着它）。内置 OBS 录的说 Evo 会自动换显卡、"
         f"还黑请去反馈页发日志（{note['内置']}）；玩家自己的 OBS 录的教他看预览、把 OBS 设成节能（{note['自己的']}）"] = (
         all('<span class="rec-tag inline">黑屏</span>' in raw and 'aria-describedby="rec-black-note"' in raw for raw in page.values())
@@ -2658,7 +2667,7 @@ def checks(extra=None):
         and f"当前显示 {(want_page - 1) * panel_matches.PER_PAGE + 1}–" in opened_old
         and f"page={want_page}" in opened_old and f"page={want_page - 1}" in opened_old
         and f'id="m{older}"' not in explicit_p1 and "当前显示 1–20" in explicit_p1
-        and '"evo-matches-back"' in opened_old and '"/recordings/watch?"' in opened_old)
+        and '"evo-matches-back"' in panel_scripts(opened_old) and '"/recordings/watch?"' in panel_scripts(opened_old))
     conn.close()
     return report(out)
 

@@ -25,7 +25,7 @@ import threading
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
-from _bootstrap import panel_template
+from _bootstrap import panel_scripts, panel_template
 
 import account
 import community
@@ -189,9 +189,10 @@ def checks(base):
     # ---- 页面 ----
     signed_in(True)
     html = client.get("/tools/launch-options").get_data(as_text=True)
+    html_js = panel_scripts(html)
     out["页面：两栏（自己配 / 抄作业），抄作业的列表等打开那一栏才问"] = (
         'id="lo-tab-mine"' in html and 'id="lo-tab-copy"' in html and 'id="lo-panel-copy"' in html
-        and 'role="tablist"' in html and "if (which === \"copy\" && !loaded) load(false);" in html)
+        and 'role="tablist"' in html and "if (which === \"copy\" && !loaded) load(false);" in html_js)
     out["页面：分享的弹窗（方案名最多 12 字、先审后发、署名 / 匿名、自己加的不分享）"] = (
         'id="lo-share-dialog"' in html and 'maxlength="12"' in html and "审核过才公开" in html
         and 'name="lo-signed" value="0" checked' in html and "不会分享出去，只分享正式清单里的启动项" in html)
@@ -208,9 +209,9 @@ def checks(base):
         'id="lo-tip-dialog"' in html and 'id="lo-tip-args"' in html and 'maxlength="60"' in html and 'maxlength="40"' in html
         and "开发者审核过才会出现在「非官方」里" in html and "投稿不署名" in html)
     out["页面：「非官方」打开页面就读；选上的连启动项一起记下（读不到时照样拼进框）；抄作业时不动"] = (
-        "load(false);\n  })();\n</script>\n{% endblock %}" in own and "tips: tipsOn.map(" in own and "tips: before.tips" in own)
+        "load(false);\n})();" in own and "tips: tipsOn.map(" in own and "tips: before.tips" in own)
     out["页面：方案里的数字按清单的顺序显示（分辨率先宽后高）"] = '"keys": ["w", "h"]' in html or '"keys":["w","h"]' in html
-    out["页面：抄作业能撤销"] = 'id="lo-msg-undo"' in html and "undoState" in html
+    out["页面：抄作业能撤销"] = 'id="lo-msg-undo"' in html and "undoState" in html_js
     out["工具页的卡片说明里提到抄作业"] = "抄别的玩家分享的方案" in client.get("/tools").get_data(as_text=True)
     out.update(tip_checks(client, token, base))
     out["清单导出给服务器的：顺序、选一个的组、数字范围"] = launch_options.export()[0] == {

@@ -266,10 +266,12 @@ def route_checks(out, folder, client):
         data["accounts"]["douyu"] == {"logged_in": False, "name": ""}
         and data["login"]["douyu"] == {"window": True, "state": "/esports/login/douyu/state", "logout": "/esports/login/douyu/logout"}
         and set(data["login"]["bilibili"]) == {"start", "poll", "logout"})
+    from _bootstrap import panel_scripts
+    page_js = panel_scripts(page)
     out["页面：不登录斗鱼照样用 Evo 自己的播放器；登录按钮叫 Evo 窗口开斗鱼官方的登录页，登录凭证不经过页面"] = (
-        "function optionalLogin(platform)" in page and "optionalLogin(p.platform) || " in page
-        and "api.platform_login(login.platform, data.token)" in page and "要在 Evo 的窗口里才能登录" in page
-        and "不登录不给「" in page and "AUTH-TOKEN" not in page)
+        "function optionalLogin(platform)" in page_js and "optionalLogin(p.platform) || " in page_js
+        and "api.platform_login(login.platform, data.token)" in page_js and "要在 Evo 的窗口里才能登录" in page_js
+        and "不登录不给「" in page_js and "AUTH-TOKEN" not in page)
     out["没登录斗鱼：照样给播放地址的接口（不回 404）"] = panel_esports._player("douyu-1") is not None
 
     no_token = client.post("/esports/login/douyu/save", data={"cookie": COOKIE})

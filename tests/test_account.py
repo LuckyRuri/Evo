@@ -684,7 +684,7 @@ def login_prompt_checks():
         return page.status_code, found.group(0) if found else ""
 
     status, side = side_of("/matches")
-    menu = re.search(r'<div class="acct-menu" id="acct-menu".*?</div>\s*<script>', side, re.S).group(0)
+    menu = re.search(r'<div class="acct-menu" id="acct-menu".*?</div>\s*<nav\b', side, re.S).group(0)
     out["没登录：账户块不写\"未登录\"；菜单里没有\"还没登录\"、\"用邮箱登录\"、\"关闭登录提示\"，只有\"账户设置\""] = (
         status == 200 and account.state() is None and "未登录" not in side and "还没登录" not in menu
         and "用邮箱登录" not in menu and "关闭登录提示" not in menu and "/account/login-prompt" not in side

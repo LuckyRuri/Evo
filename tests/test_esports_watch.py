@@ -29,7 +29,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
-from _bootstrap import panel_css
+from _bootstrap import panel_css, panel_scripts
 
 import esports_data
 import game_detect
@@ -103,6 +103,7 @@ def main():
     serve(folder, {"douyin": False})
 
     raw = client.get("/esports/live/watch").get_data(as_text=True)
+    raw_js = panel_scripts(raw)
     words = text(raw)
     head = re.findall(r'<div class="watch-head">.*?</div>', raw, re.S)[0]
     out["占满窗口、没有侧边栏（导航、主题按钮），有\"← 赛事\"能回去；写着赛事名、阶段和\"进行中\""] = (
@@ -114,8 +115,8 @@ def main():
         [(m, on) for m, on in re.findall(r'aria-pressed="(true|false)" data-layout="(\d)"', head)]
         == [("true", "1"), ("false", "2"), ("false", "3"), ("false", "4"), ("false", "4")]
         and head.count('data-grid="1"') == 1 and 'data-layout="4" data-grid="1" title="四格一样大（2×2）">四宫格</button>' in head
-        and '<div class="watch-stage-box n1">' in raw and 'id="watch-screen"></div>' in raw and "function makeCell(index)" in raw
-        and 'p.play + "?s=" + cell.slot' in raw and 'data-filter="all"' in raw and '"[data-filter]"' in raw)
+        and '<div class="watch-stage-box n1">' in raw and 'id="watch-screen"></div>' in raw and "function makeCell(index)" in raw_js
+        and 'p.play + "?s=" + cell.slot' in raw_js and 'data-filter="all"' in raw and '"[data-filter]"' in raw_js)
     css = panel_css()
     out["三屏（一大两小）、四屏（一大三小）：选中的那一格是大屏（只换样式里的位置，格子不动）；点小格子控制条上的按钮不换"] = (
         ".watch-stage-box.n3 .watch-cell.focus { grid-column: 1; grid-row: 1 / span 2; }" in css
@@ -123,49 +124,49 @@ def main():
         and ".watch-stage-box.n4:not(.grid) .watch-cell.focus { grid-column: 1; grid-row: 1 / span 3; }" in css
         and ".watch-stage-box.n4:not(.grid) { aspect-ratio: 64 / 27; }" in css
         and ".watch-stage-box:is(.n3, .n4:not(.grid)) .watch-cell:not(.focus) { grid-column: 2; }" in css
-        and "function big() { return st.layout === 3 || (st.layout === 4 && !st.grid); }" in raw
-        and 'if (big() && e.target.closest && e.target.closest(".watch-controls")) return;' in raw
-        and 'big() ? "换到大屏" : "选这一格"' in raw)
+        and "function big() { return st.layout === 3 || (st.layout === 4 && !st.grid); }" in raw_js
+        and 'if (big() && e.target.closest && e.target.closest(".watch-controls")) return;' in raw_js
+        and 'big() ? "换到大屏" : "选这一格"' in raw_js)
     out["四宫格（2×2，四格一样大：原来的四屏）还留着，和四屏（一大三小）是两个按钮"] = (
         ".watch-stage-box.n2 .watch-screen, .watch-stage-box.n4.grid .watch-screen { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in css
-        and 'st.grid = count === 4 && !!grid;' in raw and '(st.grid ? " grid" : "")' in raw
-        and 'setLayout(parseInt(btn.dataset.layout, 10), !!btn.dataset.grid);' in raw)
+        and 'st.grid = count === 4 && !!grid;' in raw_js and '(st.grid ? " grid" : "")' in raw_js
+        and 'setLayout(parseInt(btn.dataset.layout, 10), !!btn.dataset.grid);' in raw_js)
     out["控制条平时藏着：鼠标在画面上动一下才出来，4 秒没动、移出画面藏起来；暂停、菜单开着、鼠标停在上面、键盘选到时不藏"] = (
-        'box.addEventListener("mousemove", showBar);' in raw and 'box.addEventListener("mouseleave", hideBar);' in raw
-        and "idle = setTimeout(hideBar, 4000);" in raw
-        and 'return video.paused || !wait.hidden || !menu.hidden || (!!look && !look.hidden)' in raw
-        and '|| bar.matches(":hover") || !!bar.querySelector(":focus-visible");' in raw
+        'box.addEventListener("mousemove", showBar);' in raw_js and 'box.addEventListener("mouseleave", hideBar);' in raw_js
+        and "idle = setTimeout(hideBar, 4000);" in raw_js
+        and 'return video.paused || !wait.hidden || !menu.hidden || (!!look && !look.hidden)' in raw_js
+        and '|| bar.matches(":hover") || !!bar.querySelector(":focus-visible");' in raw_js
         and ".watch-player.ui-on .watch-controls, .watch-controls:has(:focus-visible) { opacity: 1; pointer-events: auto; }" in css
         and ".watch-player:not(.ui-on) { cursor: none; }" in css)
     out["控制条上播放 / 暂停旁边有\"刷新\"：这一格重新连（四屏的小格子收起来）"] = (
-        'bar.append(playBtn, reloadBtn, muteBtn, volume, el("span", "grow"));' in raw
-        and 'reloadBtn.addEventListener("click", function () { cell.key = null; render(); });' in raw
+        'bar.append(playBtn, reloadBtn, muteBtn, volume, el("span", "grow"));' in raw_js
+        and 'reloadBtn.addEventListener("click", function () { cell.key = null; render(); });' in raw_js
         and ".watch-stage-box.n4:not(.grid) .watch-cell:not(.focus) :is(.watch-mute-btn, .watch-reload-btn) { display: none; }" in css)
     out["多屏时点哪一格的全屏，就只放大那一格（并选中它，声音跟过去）；单屏是整个看直播区全屏（2026-12-08 起，能从右边拉出名单）"] = (
-        "var target = multi() ? cell.node : watchBox;" in raw
-        and 'var stageBox = document.querySelector(".watch-stage-box"), screen = $("watch-screen"), watchBox = $("watch");' in raw
-        and "if (multi() && st.focus !== cell.index) focusCell(cell.index);" in raw
+        "var target = multi() ? cell.node : watchBox;" in raw_js
+        and 'var stageBox = document.querySelector(".watch-stage-box"), screen = $("watch-screen"), watchBox = $("watch");' in raw_js
+        and "if (multi() && st.focus !== cell.index) focusCell(cell.index);" in raw_js
         and ".watch-cell:fullscreen { width: 100vw; height: 100vh; background: #050506; }" in css
         and ".watch-cell:fullscreen .watch-cell-tools, .watch-stage-box.multi .watch-cell:fullscreen::after { display: none; }" in css
-        and ".watch-stage-box:fullscreen {" not in css and "stageBox.requestFullscreen()" not in raw)
+        and ".watch-stage-box:fullscreen {" not in css and "stageBox.requestFullscreen()" not in raw_js)
     wall_row = re.search(r'<div class="watch-wall-row" id="watch-wall-row" hidden>.*?</div>', raw, re.S)
     out["多屏全屏（2026-12-08）：播放器下面那一排按钮下面，只在多屏时有；整块照原来的比例放大、居中"] = (
         wall_row is not None and 'id="watch-wall-full"' in wall_row.group(0) and "多屏全屏" in wall_row.group(0)
         and raw.index('id="watch-info"') < raw.index('id="watch-wall-row"') < raw.index('id="watch-mates"')
-        and '$("watch-wall-row").hidden = !multi();' in raw
-        and "if (multi() && watchBox.requestFullscreen) watchBox.requestFullscreen();" in raw
+        and '$("watch-wall-row").hidden = !multi();' in raw_js
+        and "if (multi() && watchBox.requestFullscreen) watchBox.requestFullscreen();" in raw_js
         and ".watch:fullscreen .watch-main > :not(.watch-stage-box) { display: none; }" in css
         and ".watch:fullscreen .watch-stage-box.n2 { --wall-w: 32; }" in css and ".watch:fullscreen .watch-stage-box.n3 { --wall-w: 24; }" in css
         and ".watch:fullscreen .watch-stage-box.n4:not(.grid) { --wall-w: 64; --wall-h: 27; }" in css
         and ".watch:fullscreen .watch-screen { margin: auto; width: min(100vw, calc(100vh * var(--wall-w) / var(--wall-h)));" in css)
     out["多屏全屏、单屏全屏时鼠标移到屏幕最右边，右边一栏滑出来（收起过的也能拉出来）；离开、退出全屏就收回去"] = (
         raw.index("</aside>") < raw.index('<div class="watch-edge" id="watch-edge" aria-hidden="true"></div>') < raw.index('id="login-dialog"')
-        and '$("watch-edge").addEventListener("mouseenter", function () { if (wallFull()) slideSide(true); });' in raw
-        and 'sideTimer = setTimeout(function () { slideSide(false); }, 300);' in raw and 'side.addEventListener("mouseleave", hideSideSoon);' in raw
-        and 'stageBox.addEventListener("mouseover", hideSideSoon);' in raw
-        and 'window.addEventListener("blur", function () { if (wallFull()) slideSide(false); });' in raw
-        and 'side.addEventListener("focusin", function () { if (wallFull()) slideSide(true); });' in raw
-        and 'document.addEventListener("fullscreenchange", function () { if (!wallFull()) slideSide(false); });' in raw
+        and '$("watch-edge").addEventListener("mouseenter", function () { if (wallFull()) slideSide(true); });' in raw_js
+        and 'sideTimer = setTimeout(function () { slideSide(false); }, 300);' in raw_js and 'side.addEventListener("mouseleave", hideSideSoon);' in raw_js
+        and 'stageBox.addEventListener("mouseover", hideSideSoon);' in raw_js
+        and 'window.addEventListener("blur", function () { if (wallFull()) slideSide(false); });' in raw_js
+        and 'side.addEventListener("focusin", function () { if (wallFull()) slideSide(true); });' in raw_js
+        and 'document.addEventListener("fullscreenchange", function () { if (!wallFull()) slideSide(false); });' in raw_js
         and ".watch:fullscreen .watch-edge { display: block;" in css and ".watch:fullscreen .watch-side.open { transform: none;" in css
         and "transform: translateX(100%)" in css and ".watch.side-off:not(:fullscreen) .watch-side { display: none; }" in css)
     side_seg = re.search(r'<div class="watch-seg watch-side-layout" role="group" aria-label="同时看几路直播">.*?</div>', raw, re.S)
@@ -174,7 +175,7 @@ def main():
         and [(m, on) for m, on in re.findall(r'aria-pressed="(true|false)" data-layout="(\d)"', side_seg.group(0))]
         == [("true", "1"), ("false", "2"), ("false", "3"), ("false", "4"), ("false", "4")]
         and text(side_seg.group(0)).split() == ["单屏", "双屏", "三屏", "四屏", "四宫格"]
-        and 'document.querySelectorAll("[data-layout]").forEach(function (btn) {' in raw
+        and 'document.querySelectorAll("[data-layout]").forEach(function (btn) {' in raw_js
         and ".watch-seg.watch-side-layout { display: none; }" in css and ".watch:fullscreen .watch-seg.watch-side-layout { display: flex; }" in css
         and ".watch:fullscreen .watch-stage-box.n1 .watch-chips:not([hidden]) { display: flex; }" in css)
     side_brand = re.search(r'<div class="watch-side-brand">.*?</div>', raw, re.S)
@@ -185,24 +186,24 @@ def main():
     out["顶上那一行最右边能收起 / 展开右边那一栏，记在这台电脑上，画出来之前就收好；收起了播放器变大但不高过窗口"] = (
         '<button type="button" class="watch-side-toggle" id="watch-side-toggle" aria-controls="watch-side" aria-expanded="true" title="收起右边的队伍栏"' in raw
         and '<aside class="watch-side" id="watch-side"' in raw
-        and 'if (localStorage.getItem("evo-watch-side") === "0") document.currentScript.parentNode.classList.add("side-off");' in raw
-        and 'save("evo-watch-side", on ? "1" : "0");' in raw
+        and 'if (localStorage.getItem("evo-watch-side") === "0") document.currentScript.parentNode.classList.add("side-off");' in raw_js
+        and 'save("evo-watch-side", on ? "1" : "0");' in raw_js
         and ".watch.side-off:not(:fullscreen) .watch-side { display: none; }" in css
         and ".watch.side-off:not(:fullscreen) .watch-stage-box:not(:fullscreen) { align-self: center; --stage-h: max(270px, calc(100vh - 110px)); }" in css)
     out["多屏只有选中的那一格有声音（四屏的大屏也是）"] = (
-        "cell.video.muted = off || (multi() && cell.index !== st.focus);" in raw)
+        "cell.video.muted = off || (multi() && cell.index !== st.focus);" in raw_js)
     out["换成更少的格子（2026-12-08）：先留最近当过主屏（有声音）的格子，现在有声音的那一格最先；空格子最后；留下的不挪、接着播"] = (
-        "var recent = [];" in raw and "function noteFocus() {" in raw
-        and "if (now) recent = [now].concat(recent.filter(function (cell) { return cell !== now && cells.indexOf(cell) >= 0; }));" in raw
-        and "return (cell.id ? 0 : 2000) + (r >= 0 ? r : 1000 + cell.index);" in raw
-        and "var keep = cells.slice().sort(function (a, b) { return rank(a) - rank(b); }).slice(0, count);" in raw
-        and "if (keep.indexOf(cell) < 0) { stopCell(cell); cell.node.remove(); }" in raw
-        and "st.focus = cells.indexOf(keep.indexOf(was) >= 0 ? was : keep[0]);" in raw
-        and "cells.pop()" not in raw)
+        "var recent = [];" in raw_js and "function noteFocus() {" in raw_js
+        and "if (now) recent = [now].concat(recent.filter(function (cell) { return cell !== now && cells.indexOf(cell) >= 0; }));" in raw_js
+        and "return (cell.id ? 0 : 2000) + (r >= 0 ? r : 1000 + cell.index);" in raw_js
+        and "var keep = cells.slice().sort(function (a, b) { return rank(a) - rank(b); }).slice(0, count);" in raw_js
+        and "if (keep.indexOf(cell) < 0) { stopCell(cell); cell.node.remove(); }" in raw_js
+        and "st.focus = cells.indexOf(keep.indexOf(was) >= 0 ? was : keep[0]);" in raw_js
+        and "cells.pop()" not in raw_js)
     out["每一格占着后台固定的一路中转（?s=，不跟着排第几变）：格子挪了位置也不会和别的格子抢同一路"] = (
-        "var cell = { index: index, slot: freeSlot(), id: null," in raw
-        and "if (!cells.some(function (cell) { return cell.slot === s; })) return s;" in raw
-        and 'fetch(p.danmaku + "?s=" + cell.slot,' in raw and '"?s=" + cell.index' not in raw)
+        "var cell = { index: index, slot: freeSlot(), id: null," in raw_js
+        and "if (!cells.some(function (cell) { return cell.slot === s; })) return s;" in raw_js
+        and 'fetch(p.danmaku + "?s=" + cell.slot,' in raw_js and '"?s=" + cell.index' not in raw_js)
     soon = client.get("/esports/soon/watch").get_data(as_text=True)
     start = NOW + timedelta(days=1)
     soon_head = re.findall(r'<div class="watch-head">.*?</div>', soon, re.S)[0]
@@ -232,16 +233,16 @@ def main():
         and "名单里还没有这支队的选手" in text(boxes[3]))
     out["名单按名字排（2026-12-08）：英文不分大小写、汉字认拼音首字母，数字符号开头的在后面；队伍按队名（主舞台照旧最前），"
         "每支队、主播名单里在播的在前再按名字，\"我关注的\"一组也按名字"] = (
-        'var zhSort = window.Intl && Intl.Collator ? new Intl.Collator("zh-Hans-CN", { sensitivity: "base" }) : null;' in raw
-        and 'if (zhSort.compare(ch, "\\uFDD0" + PINYIN_INITIALS[i].toUpperCase()) >= 0) return PINYIN_INITIALS[i];' in raw
-        and 'var PINYIN_INITIALS = "abcdefghjklmnopqrstwxyz";' in raw
-        and 'if (pinyinInitial("吧") !== "b" || pinyinInitial("在") !== "z") zhSort = null;' in raw
-        and 'sortKeys[name] = (/^[a-z]/.test(key) ? "0" : "1") + key;' in raw
-        and "|| byName(nameOf(a.dataset.row), nameOf(b.dataset.row)) || a.dataset.order - b.dataset.order;" in raw
-        and "if (!main && !fav) sortRows(list, rows);" in raw and raw.count("sortRows(list, rows);") == 2
-        and 'window.evoFollow.state.ids.slice().sort(function (a, b) { return byName(nameOf(a), nameOf(b)); })' in raw
-        and 'document.querySelectorAll("#watch-list > details[data-team]:not([data-main])")).sort(' in raw
-        and '}).forEach(function (box) { $("watch-list").insertBefore(box, $("watch-none")); });' in raw)
+        'var zhSort = window.Intl && Intl.Collator ? new Intl.Collator("zh-Hans-CN", { sensitivity: "base" }) : null;' in raw_js
+        and 'if (zhSort.compare(ch, "\\uFDD0" + PINYIN_INITIALS[i].toUpperCase()) >= 0) return PINYIN_INITIALS[i];' in raw_js
+        and 'var PINYIN_INITIALS = "abcdefghjklmnopqrstwxyz";' in raw_js
+        and 'if (pinyinInitial("吧") !== "b" || pinyinInitial("在") !== "z") zhSort = null;' in raw_js
+        and 'sortKeys[name] = (/^[a-z]/.test(key) ? "0" : "1") + key;' in raw_js
+        and "|| byName(nameOf(a.dataset.row), nameOf(b.dataset.row)) || a.dataset.order - b.dataset.order;" in raw_js
+        and "if (!main && !fav) sortRows(list, rows);" in raw_js and raw_js.count("sortRows(list, rows);") == 2
+        and 'window.evoFollow.state.ids.slice().sort(function (a, b) { return byName(nameOf(a), nameOf(b)); })' in raw_js
+        and 'document.querySelectorAll("#watch-list > details[data-team]:not([data-main])")).sort(' in raw_js
+        and '}).forEach(function (box) { $("watch-list").insertBefore(box, $("watch-none")); });' in raw_js)
     out["每位选手一行，写着平台，查到在播之前都不能点"] = (
         len(buttons) == 9 and all(" disabled" in b and 'aria-pressed="false"' in b for b in buttons)
         and text(boxes[1]).count("斗鱼") == 2 and text(boxes[1]).count("虎牙") == 1 and "kite</script>" in text(boxes[1]))
@@ -329,7 +330,7 @@ def main():
         and "主舞台" in text(stage_boxes[0]) and "官方直播" in text(stage_boxes[0]) and "<i>解说</i>" in text(stage_boxes[0])
         and "<i>解说</i>" not in staged and len(re.findall(r'<button type="button" class="watch-p"', stage_boxes[0])) == 2
         and all("data-main" not in box for box in stage_boxes[1:]) and "全部 4 支" in text(staged)
-        and len(re.findall(r'<details class="watch-team-box"[^>]*>', raw)) == 4 and "data-main" not in raw.split("<script>")[0])
+        and len(re.findall(r'<details class="watch-team-box"[^>]*>', raw)) == 4 and "data-main" not in re.split(r"<script\b", raw)[0])
     out["给脚本的数据：主舞台的两路排在最前面、标着是主舞台；和选手同一个房间的那一路不算；网址里的 p 也能选主舞台"] = (
         [(p["id"], p["main"], p["team"]) for p in stage_data["players"][:3]] == [
             ("bilibili-900", True, "主舞台"), ("douyin-xxfps", True, "主舞台"), ("douyin-1", False, "丙队")]
@@ -479,19 +480,20 @@ def main():
         and twitch["danmaku"] == "/esports/danmaku/twitch-imperialhal__"
         and twitch["url"] == "https://www.twitch.tv/imperialhal__" and twitch["embed"] is None
         and 'data-player="twitch-imperialhal__"' in twitch_page and '<span class="es-dot pf-twitch"' in twitch_page)
+    twitch_js = panel_scripts(twitch_page)
     out["页面上的 Twitch 弹幕（IRC over WebSocket，匿名只读）和\"连不上\"那一行说明、退路里的那句话"] = (
-        "function twitchRead(cell, chat, socket, text)" in twitch_page
-        and 'socket.send("CAP REQ :twitch.tv/tags");' in twitch_page
-        and 'socket.send("PASS SCHMOOPIIE");' in twitch_page
-        and 'socket.send("NICK justinfan" + (1000 + Math.floor(Math.random() * 99000)));' in twitch_page
-        and 'socket.send("JOIN #" + found.room);' in twitch_page
-        and 'found.platform === "twitch"' in twitch_page
+        "function twitchRead(cell, chat, socket, text)" in twitch_js
+        and 'socket.send("CAP REQ :twitch.tv/tags");' in twitch_js
+        and 'socket.send("PASS SCHMOOPIIE");' in twitch_js
+        and 'socket.send("NICK justinfan" + (1000 + Math.floor(Math.random() * 99000)));' in twitch_js
+        and 'socket.send("JOIN #" + found.room);' in twitch_js
+        and 'found.platform === "twitch"' in twitch_js
         and 'id="watch-unreachable" role="status" hidden>连不上 Twitch：在国内要能访问国外网站' in twitch_page
-        and 's && s.unreachable ? "连不上"' in twitch_page
-        and "Twitch 在国内要能访问国外网站" in twitch_page
-        and 'message("啊哦，看起来你不具备看Twitch的“环境”，重试一下吧", "你知道怎么做的，对吧")' in twitch_page
-        and "return twitchDown(" in twitch_page and 'el("button", "watch-primary", "重试")' in twitch_page
-        and '"retry=1"' in twitch_page)
+        and 's && s.unreachable ? "连不上"' in twitch_js
+        and "Twitch 在国内要能访问国外网站" in twitch_js
+        and 'message("啊哦，看起来你不具备看Twitch的“环境”，重试一下吧", "你知道怎么做的，对吧")' in twitch_js
+        and "return twitchDown(" in twitch_js and 'el("button", "watch-primary", "重试")' in twitch_js
+        and '"retry=1"' in twitch_js)
     asked = []
 
     def twitch_query(players):

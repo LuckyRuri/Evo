@@ -495,7 +495,9 @@ def panel_checks(out, folder):
 
         out["开箱页沿用面板的防嵌入、安全响应头和本机访问检查"] = (
             response.headers.get("X-Frame-Options") == "DENY"
-            and response.headers.get("Content-Security-Policy") == "frame-ancestors 'none'"
+            and response.headers.get("Content-Security-Policy") == panel_app.PANEL_CSP
+            and "frame-ancestors 'none'" in response.headers.get("Content-Security-Policy", "")
+            and "script-src 'self'" in response.headers.get("Content-Security-Policy", "")
             and response.headers.get("X-Content-Type-Options") == "nosniff"
             and response.headers.get("Referrer-Policy") == "no-referrer"
             and client.get("/packs", headers={"Host": "other.example"}).status_code == 403

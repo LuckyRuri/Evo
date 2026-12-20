@@ -300,7 +300,7 @@ def panel_checks():
         broken_groups = panel_matches.load_legend_groups()
 
     def filter_select(page):  # 列表上面筛选用的传奇下拉框那一段
-        start = page.find('<select name="legend" onchange=')
+        start = page.find('<select name="legend" data-auto-submit')
         return page[start:page.find("</select>", start)] if start >= 0 else ""
     client.post(f"/matches/{normal}/delete", data={"token": token, "next": "/matches"})
     conn2 = storage.connect(path)

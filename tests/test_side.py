@@ -23,7 +23,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
-from _bootstrap import panel_css
+from _bootstrap import panel_css, panel_scripts, panel_template
 
 import calibration
 import panel_app
@@ -103,32 +103,35 @@ def main():
     same = client.get("/", headers={"Referer": "http://localhost/"}).get_data(as_text=True)
     out["从设置回总览时底色跨 8 项滑动，同一页不滑"] = (
         re.search(r'class="nav-pill slide" data-shift="8"', came) is not None
-        and "nav-pill slide" not in same and "getBoundingClientRect().top - here.getBoundingClientRect().top" in came)
+        and "nav-pill slide" not in same
+        and "getBoundingClientRect().top - here.getBoundingClientRect().top" in panel_scripts(came))
     fixed = re.findall(r'<div class="nav-fixed">(.*?)</div>', nav, re.S)
     main = re.findall(r'<div class="nav-main">(.*?)</div>', nav, re.S)
     out["「反馈」「设置」在不滚动的 nav-fixed 里，别的几项在会滚的 nav-main 里（2026-12-11：窗口矮时不再被挤掉）"] = (
         len(fixed) == 1 and text(fixed[0]).split() == ["反馈", "设置"]
         and len(main) == 1 and "反馈" not in text(main[0]) and "设置" not in text(main[0])
-        and 'main.classList.toggle("more-below"' in came)
+        and 'main.classList.toggle("more-below"' in panel_scripts(came))
 
     home = pages["/"]
+    home_js = panel_scripts(home)
     head = home.split("</head>")[0]
+    head_js = panel_scripts(head)
     out["画页面之前就按 evo-side 收起（在样式表之前）"] = (
-        'localStorage.getItem("evo-side") === "collapsed"' in head and "side-collapsed" in head
-        and head.find("evo-side") < head.find("style.css"))
+        'localStorage.getItem("evo-side") === "collapsed"' in head_js and "side-collapsed" in head_js
+        and head.find("head_init.js") >= 0 and head.find("head_init.js") < head.find("style.css"))
     themes = re.findall(r"<button [^>]*data-theme-toggle[^>]*>", sides["/"])
     out["主题按钮两个（标志右边、最下面），脚本给每个都绑上"] = (
         len(themes) == 2 and "side-theme-top" in themes[0] and "side-theme-bottom" in themes[1]
         and sum('id="theme-toggle"' in t for t in themes) == 1
-        and 'querySelectorAll("[data-theme-toggle]")' in home)
+        and 'querySelectorAll("[data-theme-toggle]")' in home_js)
     out["展开 / 收起按钮控制侧边栏，状态记在 evo-side、写进 aria-expanded"] = (
         re.search(r'id="side-toggle" aria-controls="side"', sides["/"]) is not None
-        and 'localStorage.setItem("evo-side", "collapsed")' in home and '"aria-expanded"' in home)
+        and 'localStorage.setItem("evo-side", "collapsed")' in home_js and '"aria-expanded"' in home_js)
     tipped = re.findall(r'<(?:a|button) [^>]*>', sides["/"])
     out["收起时不写文字：导航文字只留给读屏软件；导航、主题、展开 / 收起、Evo 占用都有提示，有放提示的那一块"] = (
         all(f'data-tip="{label}' in sides["/"] for label in PAGES.values())
         and all("data-tip=" in t for t in tipped if "data-theme-toggle" in t or 'id="usage-open"' in t)
-        and 'id="side-tip"' in sides["/"] and "toggle.dataset.tip = label" in home
+        and 'id="side-tip"' in sides["/"] and "toggle.dataset.tip = label" in home_js
         and re.search(r"\.side-collapsed \.nav-label, \.side-collapsed \.pill-text \{\s*position: absolute; width: 1px",
                       panel_css()) is not None)
     one = sides["/"]
@@ -219,19 +222,23 @@ def main():
         and "immutable" in settings_js.headers.get("Cache-Control", "")
         and "IntersectionObserver" in settings_js_text
         and "scheduleSpy();" in settings_js_text)
-    es_tpl = (panel_app.PANEL_DIR / "templates" / "esports.html").read_text(encoding="utf-8")
+    html_js = panel_scripts(html_text, client)
+    es_tpl = panel_template("esports.html")
+    inline_exec = re.findall(r'<script(?![^>]*\bsrc=)(?![^>]*type="application/json")[^>]*>', html_text)
     out["离开设置页自动恢复侧栏走平滑过渡（关了动画效果时直接展开），导航点击带即时反馈（只留最后一项、20 秒自己清掉），"
-        "电竞页去重 live 请求并启用主播卡片懒加载（卡片不用 content-visibility：会裁掉焦点框）"] = (
-        'window.__evoSideRestore = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;' in html_text
-        and "pendingTimer = setTimeout(" in html_text
-        and 'window.addEventListener("load", runRestore, { once: true })' in html_text
-        and "if (collapsed()) setCollapsed(false).then(armAutoCollapse);" in html_text
+        "电竞页去重 live 请求并启用主播卡片懒加载（卡片不用 content-visibility：会裁掉焦点框），页面零内联脚本且 CSP 收紧为 script-src 'self'"] = (
+        'window.__evoSideRestore = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;' in html_js
+        and "pendingTimer = setTimeout(" in html_js
+        and 'window.addEventListener("load", runRestore, { once: true })' in html_js
+        and "if (collapsed()) setCollapsed(false).then(armAutoCollapse);" in html_js
         and "::view-transition { background: var(--bg); }" in css
-        and "nav-pending" in html_text and ".nav a.nav-pending" in css
+        and "nav-pending" in html_js and ".nav a.nav-pending" in css
         and "window.__esLivePromise" in es_tpl
         and 'img.loading = "lazy";' in es_tpl
         and "createDocumentFragment()" in es_tpl
-        and ".es-st-grid > li { min-width: 0; position: relative; }" in css)
+        and ".es-st-grid > li { min-width: 0; position: relative; }" in css
+        and not inline_exec
+        and "script-src 'self'" in html_resp.headers.get("Content-Security-Policy", ""))
     app_settings.set_value("sidebar_auto_seconds", 0)
 
     # 后端去重与按需查询契约：同页单次 accounts、非设置页不读直播代理、全部账号无 N+1、/stats/<part> 跳过无关查询、首次校准单飞

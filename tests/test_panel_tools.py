@@ -29,7 +29,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
-from _bootstrap import panel_css
+from _bootstrap import panel_css, panel_scripts
 
 import launch_options
 import panel_app
@@ -156,8 +156,9 @@ def checks():
     out["页面最下面：感谢 shengerq，点名字用浏览器打开他的 GitHub"] = bool(credit) and (
         'href="https://github.com/shengerq" target="_blank" rel="noopener noreferrer"' in credit.group(0)
         and "感谢" in credit.group(0))
+    html_js = panel_scripts(html)
     out["页面：选了什么记在 localStorage 的 evo-launch，读写都包了 try"] = (
-        'var KEY = "evo-launch"' in html and html.count("try {") >= 2)
+        'var KEY = "evo-launch"' in html_js and html_js.count("try {") >= 2)
 
     code = (Path(launch_options.__file__).read_text(encoding="utf-8")
             + Path(panel_tools.__file__).read_text(encoding="utf-8"))

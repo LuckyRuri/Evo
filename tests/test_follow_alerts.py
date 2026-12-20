@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
-from _bootstrap import join_thread, wait_until
+from _bootstrap import join_thread, panel_scripts, wait_until
 
 import app_settings
 import esports_data
@@ -242,9 +242,10 @@ def route_checks(out, folder, client):
         == [("bilibili-900", False), ("douyu-1", True), ("bilibili-2", True), ("none-0123456789ab", True), ("douyin-abc", True)]
         and all(row.count("<button") == (2 if "fav-star" in row else 1) and "</button>\n          <button" in row or "fav-star" not in row
                 for _, row in rows))
+    watch_js = panel_scripts(watch)
     out["看直播页：名单最上面有\"我关注的\"一组（先藏着，脚本把关注的那几行抄上来）；选手那一行有\"关注\"按钮；数据里带着关注了谁"] = (
         side.find('id="watch-fav"') < side.find("data-main") and 'id="watch-fav" data-fav open hidden' in side
-        and 'id="watch-follow"' in watch and "data-follow-text" in watch and "function renderFav()" in watch
+        and 'id="watch-follow"' in watch and "data-follow-text" in watch and "function renderFav()" in watch_js
         and data["follow"]["ids"] == ["none-0123456789ab", "douyu-1"])
     settings = client.get("/settings").get_data(as_text=True)
     out["设置页：有\"关注的主播开播时通知我\"的开关，写着关注了几位"] = (

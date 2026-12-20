@@ -147,7 +147,7 @@ _STYLE_IMPORT_RE = re.compile(r'^@import\s+url\("([^"]+)"\);[^\n]*\r?\n?', re.M)
 
 
 def _build_style_bundle():
-    """把 panel/static/style.css 的同目录 @import 拼成单份字节并算版本指纹：
+    """把 panel/static/style.css 的同目录 @import 拼成单份字节并算版本指纹（纳入所有静态 JS 以便缓存失效）：
     页面带 ?v=<指纹> 请求时一次拿到整份且可长期缓存，裸 /static/style.css 保持原样不破坏测试与外部引用。"""
     static_dir = PANEL_DIR / "static"
     entry = static_dir / "style.css"
@@ -166,11 +166,33 @@ def _build_style_bundle():
         return part.read_text(encoding="utf-8") + "\n"
 
     bundled = _STYLE_IMPORT_RE.sub(inline, raw).encode("utf-8")
-    digest = hashlib.sha256(storage.APP_VERSION.encode("utf-8") + b"\0" + bundled).hexdigest()[:10]
-    return bundled, digest
+    hasher = hashlib.sha256(storage.APP_VERSION.encode("utf-8") + b"\0" + bundled)
+    for js_file in sorted(static_dir.rglob("*.js")):
+        try:
+            rel = js_file.relative_to(static_dir).as_posix().encode("utf-8")
+            hasher.update(b"\0" + rel + b"\0" + js_file.read_bytes())
+        except OSError:
+            continue
+    return bundled, hasher.hexdigest()[:10]
 
 
 _STYLE_BUNDLE, ASSET_TAG = _build_style_bundle()
+
+# 面板默认 CSP：禁止内联脚本执行（script-src 'self'）与被外部嵌套（frame-ancestors 'none'），
+# 保留外部样式/图片/直播流媒体/弹幕 WebSocket 与直播嵌入 iframe 所需最小白名单。
+PANEL_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob: https:; "
+    "font-src 'self' data:; "
+    "media-src 'self' blob: https: http://127.0.0.1:*; "
+    "connect-src 'self' ws: wss: https: http://127.0.0.1:*; "
+    "frame-src https:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 @app.after_request
@@ -191,7 +213,7 @@ def cache_fonts(response):
     elif response.mimetype == "text/html":
         response.headers.setdefault("Cache-Control", "no-store")
     response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    response.headers.setdefault("Content-Security-Policy", PANEL_CSP)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     return response

@@ -121,9 +121,11 @@ def today_refresh_checks():
         check("今日 RP 刷新：凌晨的局仍算前一天", 1, "+80")
         clock.now.return_value = datetime(2026, 12, 3, 5)
         check("今日 RP 刷新：早上 5 点清空前一天的统计", 0, "—")
+        from _bootstrap import panel_scripts
         overview = client.get("/").get_data(as_text=True)
+        overview_js = panel_scripts(overview)
         checks["总览页从同一个接口检查今日 RP"] = "/overview/today" in overview
-        guard = overview.partition("function canRefresh()")[2].partition("function checkToday")[0]
+        guard = overview_js.partition("function canRefresh()")[2].partition("function checkToday")[0]
         checks["自动刷新等玩家用完再刷：弹窗、展开的自选日期、打开的菜单、光标在输入框里时都先不刷"] = all(
             part in guard for part in ("dialog[open]", "details[open]", "[aria-expanded='true']",
                                        "document.activeElement", "input, select, textarea"))

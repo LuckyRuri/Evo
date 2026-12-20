@@ -437,16 +437,18 @@ def panel_checks(out):
             told.get_json() == {"ok": True} and client.post("/esports/play-failed/bilibili-6", data={"reason": "x"}).status_code == 403
             and client.post("/esports/play-failed/nobody", data={"token": token, "reason": "x"}).get_json() == {"ok": True}
             and data["failed_url"] == "/esports/play-failed/")
+        from _bootstrap import panel_scripts
         page = client.get("/esports/live/watch").get_data(as_text=True)
+        page_js = panel_scripts(page)
         data = json.loads(page.split('id="watch-data">')[1].split("</script>")[0])
         out["登录以后看直播页知道登录着、叫什么"] = data["accounts"]["bilibili"] == {"logged_in": True, "name": "示例用户"}
         out["看直播页：未登录 B站时给出无法切换清晰度的扫码登录提示条，清晰度切换支持内存兜底与被降档后重新请求"] = (
             'id="watch-embed-login"' in page and 'id="watch-embed-login-go"' in page
-            and "renderEmbedLogin()" in page and "wantedQuality(" in page
-            and "cell.key = null;" in page and "（可能登录已失效）" in page and "主播未推这一档" not in page)
+            and "renderEmbedLogin()" in page_js and "wantedQuality(" in page_js
+            and "cell.key = null;" in page_js and "（可能登录已失效）" in page_js and "主播未推这一档" not in page_js)
         out["看直播页：提示条点过\"知道了\"记在这台电脑上（localStorage 的 evo-watch-embed-hint-平台），以后不再出现"] = (
-            'save("evo-watch-embed-hint-" + p.platform, "closed")' in page
-            and 'saved("evo-watch-embed-hint-" + platform, "") === "closed"' in page)
+            'save("evo-watch-embed-hint-" + p.platform, "closed")' in page_js
+            and 'saved("evo-watch-embed-hint-" + platform, "") === "closed"' in page_js)
         left = client.post("/esports/login/bilibili/logout", data={"token": token}).get_json()
         out["退出登录：回到没登录，又不给 B站的播放地址了"] = (
             left == {"ok": True} and login.calls[-1] == "logout" and client.get(f"/esports/play/bilibili-6?t={token}").status_code == 404)

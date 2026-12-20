@@ -34,18 +34,50 @@ def panel_css(read=None) -> str:
     return re.sub(r'@import url\("([^"]+)"\);[^\n]*\n', lambda m: read(m.group(1)), read("style.css"))
 
 
+def panel_scripts(html: str, client=None) -> str:
+    """将渲染页面中引用的外置 `/static/js/*.js` 源码拼到 HTML 后，供契约测试统一校验 DOM 与脚本逻辑。"""
+    import re
+    static = ROOT / "panel" / "static"
+    parts = [html]
+    seen = set()
+    for m in re.finditer(r'<script\b[^>]*\bsrc="(/static/js/[^"?]+)(?:\?[^"]*)?"[^>]*>\s*</script>', html):
+        src = m.group(1)
+        if src in seen:
+            continue
+        seen.add(src)
+        if client is not None:
+            resp = client.get(src)
+            if resp.status_code == 200:
+                parts.append(resp.get_data(as_text=True))
+        else:
+            fp = static / src.removeprefix("/static/")
+            if fp.is_file():
+                parts.append(fp.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
 def panel_template(name: str) -> str:
-    """面板模板的源码，拆出去的片段拼回原处：大模板只是入口，几段搬进了同目录的 _<页面>_*.html，
-    在原处用顶格的一行 {% include "片段" %} 放回去；这里把那一行换回片段的内容（去掉片段末尾的 {#- 说明 #}），
-    和拆开以前的那一整份一样读。"""
+    """面板模板的源码，拆出去的片段和外置 JS 拼回原处：大模板只是入口，几段搬进了同目录的 _<页面>_*.html
+    和 panel/static/js/*.js，在原处用 {% include %} 或 <script src=...js/...> 引用；这里合并展开供源码契约测试。"""
     import re
     templates = ROOT / "panel" / "templates"
+    static = ROOT / "panel" / "static"
 
     def fragment(m):
         text = panel_template(m.group(1))
         return re.sub(r"\{#-(?:(?!#\}).)*#\}\n?\Z", "", text, flags=re.S)
+
+    def external_js(m):
+        fp = static / m.group(1)
+        return fp.read_text(encoding="utf-8") if fp.is_file() else m.group(0)
+
     text = (templates / name).read_text(encoding="utf-8")
-    return re.sub(r'^\{% include "(_[^"]+)" %\}\n', fragment, text, flags=re.M)
+    text = re.sub(r'^\{% include "(_[^"]+)" %\}\n', fragment, text, flags=re.M)
+    return re.sub(
+        r"""<script\b[^>]*\bsrc="\{\{\s*url_for\('static',\s*filename='(js/[^']+)'[^}]*\)\s*\}\}"[^>]*>\s*</script>""",
+        external_js,
+        text,
+    )
 
 
 def wait_until(predicate, timeout: float = 5.0, interval: float = 0.01) -> bool:

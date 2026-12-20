@@ -414,11 +414,14 @@ def source_panel_checks():
     out["不认识的答案不记"] = app_settings.get(telemetry.SOURCE_KEY) is None
     out["问卷没带口令：拒绝"] = client.post("/settings/telemetry/source", data={"source": "qq"}).status_code == 403
 
+    from _bootstrap import panel_scripts
     script = "evo-act-page"
+    in_app_home = page("/", in_app)
     out["页面时长的脚本：只在 Evo 窗口里、开了匿名统计时有"] = (
-        script in page("/", in_app) and script not in page("/") and '"stats_all"' in page("/stats?view=all", in_app))
+        script in panel_scripts(in_app_home) and script not in panel_scripts(page("/"))
+        and 'data-page="stats_all"' in page("/stats?view=all", in_app))
     telemetry.set_consent(False)
-    out["没开匿名统计：Evo 窗口里也没有这段脚本"] = script not in page("/", in_app)
+    out["没开匿名统计：Evo 窗口里也没有这段脚本"] = script not in panel_scripts(page("/", in_app))
     telemetry.set_consent(True)
     telemetry.clear_daily()
     r = client.post("/telemetry/activity", data={"token": token, "page": "matches", "seconds": "42", "open": "1",
