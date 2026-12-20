@@ -43,7 +43,7 @@
 
 import { fail, readJsonObject, reply } from "../shared/http.js";
 import { newAlnumToken as newToken, randomHex, sha256 } from "../shared/crypto.js";
-import { ACCOUNT_URL, accountMe, ipOf, nameBlock, parseBearer } from "../shared/auth.js";
+import { ACCOUNT_ID, ACCOUNT_URL, accountMe, ipOf, nameBlock, parseBearer } from "../shared/auth.js";
 
 export { nameBlock, randomHex, reply, sha256 };
 

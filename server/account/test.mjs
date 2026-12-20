@@ -6,7 +6,7 @@
 // 换邮箱不泄露邮箱注册过没有，撞上 UNIQUE(email)，备份只能传登录的那台电脑、所有电脑加起来的上限。
 
 import { readFileSync } from "node:fs";
-import { FakeD1 as BaseFakeD1 } from "../shared/test_fakes.mjs";
+import { FakeD1 as BaseFakeD1 } from "../shared/fakes.mjs";
 import worker, { NICK_WAIT_MS, FAILS_PER_DAY, GLOBAL_PER_DAY, GLOBAL_PER_HOUR, KEEP_DAYS, MAX_BACKUP_TOTAL, MAX_TRIES, SENDS_PER_HOUR, cleanEmail,
   cleanText, newCode, newToken, oneEditApart, sha256, tc3Sign } from "./worker.js";
 

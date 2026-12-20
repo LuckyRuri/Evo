@@ -46,7 +46,7 @@
 
 import { blocked, cleanText } from "../stats/feedback.js";
 import { fail, readJsonObject, reply } from "../shared/http.js";
-import { accountMe, nameBlock, parseBearer } from "../shared/auth.js";
+import { ACCOUNT_ID, accountMe, nameBlock, parseBearer } from "../shared/auth.js";
 import { keyLimited } from "../shared/rate_limit.js";
 import { OPTIONS } from "./options.js";
 

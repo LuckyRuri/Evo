@@ -6,7 +6,7 @@
 // 「非官方」网友启动项（格式、正式清单里有的、重复、先审后发、赞踩、踩多自动藏、转正、藏、拉黑、每人几条、删、迁移、注销）。
 
 import { readFileSync } from "node:fs";
-import { FakeCache, FakeD1 as BaseFakeD1, FakeLimiter } from "../shared/test_fakes.mjs";
+import { FakeCache, FakeD1 as BaseFakeD1, FakeLimiter } from "../shared/fakes.mjs";
 
 const cache = new FakeCache();
 globalThis.caches = { default: cache };

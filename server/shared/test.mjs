@@ -4,7 +4,7 @@ import { fail, readJsonObject, reply } from "./http.js";
 import { newAlnumToken, newBase64UrlToken, randomHex, sha256 } from "./crypto.js";
 import { accountMe, nameBlock, parseBearer } from "./auth.js";
 import { ipLimited, keyLimited } from "./rate_limit.js";
-import { FakeCache, FakeD1, FakeLimiter } from "./test_fakes.mjs";
+import { FakeCache, FakeD1, FakeLimiter } from "./fakes.mjs";
 
 let failed = 0;
 function check(ok, what) {

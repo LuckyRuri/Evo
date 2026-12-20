@@ -8,7 +8,7 @@
 // 暂停 Evo 自动上传（2026-12-07：EVO_UPLOAD_PAUSED 是 "1" 时 Evo 查重、上传回 503 paused，网站上传照常）。
 
 import { readFileSync } from "node:fs";
-import { FakeCache, FakeD1 as BaseFakeD1, FakeLimiter } from "../shared/test_fakes.mjs";
+import { FakeCache, FakeD1 as BaseFakeD1, FakeLimiter } from "../shared/fakes.mjs";
 
 const cache = new FakeCache();
 globalThis.caches = { default: cache };
