@@ -9,6 +9,7 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 from fake_game import BLACK, report  # 先设临时数据目录
+from _bootstrap import panel_scripts
 
 import app_settings
 import cloud_backup
